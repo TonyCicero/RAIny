@@ -1,0 +1,924 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>RAIny · Mid-Atlantic Weather</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2300E5FF' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M7 15h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 8a3.5 3.5 0 0 0 1 7zM9 18l-1 3M13 18l-1 3M17 18l-1 3'/%3E%3C/svg%3E">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600&family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: dark;
+      --m: #94A3B8;
+      --c: #00E5FF;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      background: radial-gradient(900px 500px at 50% -200px, #12324a, transparent), #0A0E17;
+      background-attachment: fixed;
+      color: #E2E8F0;
+      font: 15px/1.5 'Space Grotesk', system-ui, sans-serif;
+    }
+
+    main {
+      max-width: 1000px;
+      margin: auto;
+      padding: calc(12px + env(safe-area-inset-top, 0px)) 12px 24px;
+    }
+
+    h2 {
+      font-size: 12px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--m);
+      margin: 0 0 8px;
+    }
+
+    .brand {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin: 0;
+      font-size: 26px;
+      line-height: 1.1;
+      font-weight: 400;
+    }
+
+    .brand svg,
+    .brand b {
+      color: var(--c);
+      text-shadow: 0 0 16px rgba(0, 229, 255, .5);
+    }
+
+    .brand small {
+      display: block;
+      font-size: 11px;
+      letter-spacing: .14em;
+      text-transform: uppercase;
+      color: var(--m);
+    }
+
+    .n {
+      font-family: 'JetBrains Mono', monospace;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .m {
+      color: var(--m);
+    }
+
+    a {
+      color: var(--c);
+    }
+
+    .g {
+      background: rgba(15, 23, 42, .72);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, .12);
+      border-top-color: rgba(0, 229, 255, .45);
+      border-radius: 12px;
+      padding: 14px;
+      margin-top: 12px;
+    }
+
+    .row {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    select,
+    button {
+      font: inherit;
+      background: #121826;
+      color: #E2E8F0;
+      border: 1px solid #2A364F;
+      border-radius: 999px;
+      padding: 6px 14px;
+      cursor: pointer;
+    }
+
+    button[aria-pressed="true"] {
+      color: var(--c);
+      border-color: var(--c);
+      box-shadow: 0 0 12px rgba(0, 229, 255, .35);
+    }
+
+    #big {
+      font-size: 64px;
+      line-height: 1.1;
+      text-shadow: 0 0 24px rgba(0, 229, 255, .45);
+    }
+
+    .two {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    }
+
+    .strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+    }
+
+    .strip div {
+      min-width: 68px;
+      text-align: center;
+    }
+
+    svg.i {
+      width: 28px;
+      height: 28px;
+      fill: none;
+      stroke: currentColor;
+      stroke-width: 1.5;
+      stroke-linecap: round;
+    }
+
+    .day {
+      display: grid;
+      grid-template-columns: 56px 32px 92px 1fr;
+      gap: 10px;
+      align-items: center;
+      padding: 5px 0;
+      border-top: 1px solid #1E293B;
+    }
+
+    #wrap {
+      position: relative;
+      margin-top: 10px;
+    }
+
+    canvas {
+      width: 100%;
+      display: block;
+      border-radius: 12px;
+      cursor: crosshair;
+    }
+
+    #pop {
+      position: absolute;
+      width: 210px;
+      margin: 0;
+      font-size: 13px;
+      z-index: 2;
+      box-shadow: 0 8px 30px #000a;
+    }
+
+    #pop[hidden] {
+      display: none;
+    }
+
+    @media (max-width: 600px) {
+      #pop {
+        width: 158px;
+        font-size: 11px;
+        padding: 8px;
+      }
+
+      #pop button {
+        padding: 2px 8px;
+      }
+    }
+
+    .bar {
+      height: 10px;
+      border-radius: 999px;
+    }
+
+    .ticks {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      color: var(--m);
+      margin-bottom: 8px;
+    }
+
+    input {
+      flex: 1;
+      accent-color: var(--c);
+      min-width: 140px;
+    }
+
+    .al {
+      border-color: #FF1744;
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="row">
+      <h1 class="brand">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 15h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 8a3.5 3.5 0 0 0 1 7zM9 18l-1 3M13 18l-1 3M17 18l-1 3"/></svg>
+        <span>R<b>AI</b>ny<small>Mid-Atlantic weather</small></span>
+      </h1>
+      <select id="loc" aria-label="Location"></select>
+      <button id="me">Use my location</button>
+    </div>
+
+    <div id="alerts"></div>
+
+    <div class="two">
+      <section class="g">
+        <h2>Now</h2>
+        <div id="now">Loading…</div>
+      </section>
+      <section class="g">
+        <h2>Our forecast</h2>
+        <b id="hl"></b>
+        <p id="disc"></p>
+        <p id="meta" class="n m"></p>
+      </section>
+    </div>
+
+    <section class="g">
+      <h2>Next 24 hours</h2>
+      <div id="hours" class="strip n"></div>
+    </section>
+
+    <section class="g">
+      <h2>Map</h2>
+      <div class="row">
+        <span id="tabs" class="row"></span>
+        <input id="t" type="range" min="0" value="0" aria-label="Forecast time">
+        <span id="lab" class="n"></span>
+      </div>
+      <div id="wrap">
+        <canvas id="c" role="img" aria-label="Forecast map. Click for details."></canvas>
+        <div id="pop" class="g" hidden></div>
+      </div>
+      <div id="key" class="n" style="margin-top: 12px"></div>
+    </section>
+
+    <section class="g">
+      <h2>7 days</h2>
+      <div id="days" class="n"></div>
+    </section>
+
+    <p class="m">
+      RAIny is an experimental forecast tool using data from the
+      <a href="https://www.weather.gov">National Weather Service</a> and public weather models from
+      <a href="https://open-meteo.com">Open-Meteo.com</a>.
+      It is not an official forecast. For warnings and safety decisions, rely on the National Weather Service.
+    </p>
+  </main>
+
+  <script>
+    const $ = id => document.getElementById(id);
+    const num = (v, d) => (+v).toFixed(d);
+    const R = Math.round;
+
+    const NAMES = {
+      precip: 'Total precip',
+      now: 'Current precip',
+      gust: 'Wind',
+      temp: 'Temperature'
+    };
+
+    // [value, colour] stops; colours blend continuously between them
+    const SC = {
+      snow: {
+        n: 'Snow',
+        u: '″',
+        s: [
+          [.1, '#DBEAFE'],
+          [1, '#93C5FD'],
+          [3, '#60A5FA'],
+          [6, '#3B82F6'],
+          [10, '#1D4ED8']
+        ]
+      },
+      ice: {
+        n: 'Ice',
+        u: '″',
+        s: [
+          [.01, '#FCE7F3'],
+          [.1, '#F9A8D4'],
+          [.25, '#F472B6'],
+          [.5, '#EC4899'],
+          [.75, '#BE185D']
+        ]
+      },
+      rain: {
+        n: 'Rain',
+        u: '″',
+        s: [
+          [.1, '#DCFCE7'],
+          [.5, '#86EFAC'],
+          [1, '#4ADE80'],
+          [2, '#22C55E'],
+          [3, '#15803D']
+        ]
+      },
+      gust: {
+        n: 'Gusts',
+        u: ' mph',
+        s: [
+          [20, '#0E7490'],
+          [35, '#00E5FF'],
+          [45, '#2979FF'],
+          [55, '#D500F9'],
+          [65, '#FF1744']
+        ]
+      },
+      temp: {
+        n: 'Temperature',
+        u: '°F',
+        s: [
+          [0, '#6366F1'],
+          [25, '#38BDF8'],
+          [45, '#10B981'],
+          [65, '#FACC15'],
+          [85, '#F97316'],
+          [100, '#EF4444']
+        ]
+      }
+    };
+
+    // Hourly-rate scales, same colour families as the totals
+    for (const [k, v] of [
+      ['snow', [.03, .2, .5, 1, 2]],
+      ['ice', [.005, .02, .05, .1, .2]],
+      ['rain', [.01, .05, .1, .25, .5]]
+    ]) {
+      SC['now_' + k] = { n: SC[k].n, u: '″/hr', s: SC[k].s.map((q, i) => [v[i], q[1]]) };
+    }
+
+    // Rate during the selected window = change in the running total / window length
+    function val(get, f) {
+      const a = get(f);
+      if (layer != 'now') return a;
+      const o = { ...a };
+      for (const k of ['snow', 'ice', 'rain']) {
+        o[k] = Math.max(0, a[k] - (f ? get(f - 1)[k] : 0)) / D.step;
+      }
+      return o;
+    }
+
+    const nowKind = g =>
+      g.ice >= .005 ? 'ice' :
+      g.snow >= .03 && g.snow / 10 >= g.rain ? 'snow' :
+      g.rain >= .01 ? 'rain' :
+      g.snow >= .03 ? 'snow' :
+      null;
+
+    const rgb = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+
+    function shade(k, v) {
+      const s = SC[k].s;
+      let i = 1;
+      while (i < s.length - 1 && v > s[i][0]) i++;
+      const [a, c] = s[i - 1];
+      const [b, d] = s[i];
+      const f = Math.max(0, Math.min(1, (v - a) / (b - a)));
+      const p = rgb(c);
+      const q = rgb(d);
+      return `rgb(${p.map((x, j) => R(x + (q[j] - x) * f))})`;
+    }
+
+    const kind = g =>
+      g.ice >= .05 ? 'ice' :
+      g.snow >= .1 && (g.snow >= 1 || g.snow / 10 >= g.rain) ? 'snow' :
+      g.rain >= .1 ? 'rain' :
+      g.snow >= .1 ? 'snow' :
+      g.ice >= .01 ? 'ice' :
+      null;
+
+    const colour = g => {
+      if (layer == 'now') {
+        const k = nowKind(g);
+        return k && shade('now_' + k, g[k]);
+      }
+      if (layer != 'precip') {
+        return layer == 'gust' && g.gust < 20 ? null : shade(layer, g[layer]);
+      }
+      const k = kind(g);
+      return k && shade(k, g[k]);
+    };
+
+    const c = $('c');
+    const x = c.getContext('2d');
+    const sh = document.createElement('canvas');
+    sh.width = 200;
+    sh.height = 168;
+
+    let D, S, layer, here, pin = null;
+    const W = 1000;
+    const H = R(1000 * 6.5 / (10 * .773));
+    c.width = W;
+    c.height = H;
+
+    const P = (lo, la) => [(lo + 83) / 10 * W, (42.75 - la) / 6.5 * H];
+    const LL = (px, py) => [px / W * 10 - 83, 42.75 - py / H * 6.5];
+
+    function at(lo, la, f) {
+      const nx = D.lons.length;
+      const ny = D.lats.length;
+      const cl = (v, m) => Math.max(0, Math.min(m, v));
+      const fx = cl((lo - D.lons[0]) / .5, nx - 1);
+      const fy = cl((la - D.lats[0]) / .5, ny - 1);
+      const i = Math.min(fx | 0, nx - 2);
+      const j = Math.min(fy | 0, ny - 2);
+      const a = fx - i;
+      const b = fy - j;
+      const o = {};
+
+      for (const [r, s, w] of [
+        [j, i, (1 - a) * (1 - b)],
+        [j, i + 1, a * (1 - b)],
+        [j + 1, i, (1 - a) * b],
+        [j + 1, i + 1, a * b]
+      ]) {
+        const g = D.grid[r * nx + s][f];
+        for (const k in g) {
+          o[k] = (o[k] || 0) + g[k] * w;
+        }
+      }
+      return o;
+    }
+
+    const series = p => p.f || D.grid[0].map((_, f) => at(p.lon, p.lat, f));
+
+    const time = f => new Date(Date.parse(D.start) + f * D.step * 36e5);
+    const et = (d, o) => d.toLocaleString('en-US', { timeZone: 'America/New_York', ...o });
+    const label = f =>
+      layer == 'now'
+        ? et(time(f), { weekday: 'short', hour: 'numeric' }) + ' to ' + et(time(f + 1), { hour: 'numeric' })
+        : et(time(f + 1), { weekday: 'short', hour: 'numeric' });
+
+    const dirName = (u, v) =>
+      ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][
+        R((Math.atan2(-u, -v) * 180 / Math.PI + 360) / 45) % 8
+      ];
+
+    const CLOUD = '<path d="M7 17h10a4 4 0 0 0 .5-8A6 6 0 0 0 6 10a3.5 3.5 0 0 0 1 7z"/>';
+
+    function icon(snow, ice, rain, sky) {
+      const p =
+        ice >= .01
+          ? CLOUD + '<path d="M9 19l-1 3M14 19v.1M17 19l-1 3"/>'
+          : snow >= .1
+            ? CLOUD + '<path d="M8 21h.1M12 20h.1M16 21h.1"/>'
+            : rain >= .02
+              ? CLOUD + '<path d="M9 19l-1 3M13 19l-1 3M17 19l-1 3"/>'
+              : sky > 60
+                ? CLOUD
+                : '<circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2"/>';
+      return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
+    }
+
+    function draw() {
+      const f = +$('t').value;
+      const k = W / (c.clientWidth || 360);
+
+      x.fillStyle = '#0A0E17';
+      x.fillRect(0, 0, W, H);
+
+      const path = new Path2D();
+      S.forEach(r => {
+        r.forEach((p, i) => path[i ? 'lineTo' : 'moveTo'](...P(...p)));
+        path.closePath();
+      });
+      x.fillStyle = '#121826';
+      x.fill(path);
+
+      const s = sh.getContext('2d');
+      s.clearRect(0, 0, 200, 168);
+      for (let j = 0; j < 168; j++) {
+        for (let i = 0; i < 200; i++) {
+          const col = colour(val((ll => n => at(...ll, n))(LL((i + .5) * 5, (j + .5) * H / 168)), f));
+          if (col) {
+            s.fillStyle = col;
+            s.fillRect(i, j, 1, 1);
+          }
+        }
+      }
+
+      x.save();
+      x.clip(path);
+      x.globalAlpha = .6;
+      x.drawImage(sh, 0, 0, W, H);
+      x.restore();
+
+      x.strokeStyle = '#2A364F';
+      x.lineWidth = k;
+      x.stroke(path);
+
+      x.strokeStyle = 'rgba(255, 255, 255, .12)';
+      for (let lo = -82; lo < -73; lo += 2) {
+        for (let la = 38; la < 43; la += 2) {
+          const [a, b] = P(lo, la);
+          x.beginPath();
+          x.moveTo(a - 6, b);
+          x.lineTo(a + 6, b);
+          x.moveTo(a, b - 6);
+          x.lineTo(a, b + 6);
+          x.stroke();
+        }
+      }
+
+      if (layer == 'gust') {
+        x.strokeStyle = 'rgba(255, 255, 255, .5)';
+        x.lineWidth = 1.5 * k;
+        D.lats.forEach((la, j) =>
+          D.lons.forEach((lo, i) => {
+            const { u, v } = D.grid[j * D.lons.length + i][f];
+            const m = Math.hypot(u, v) || 1;
+            const [a, b] = P(lo, la);
+            const dx = u / m * 14;
+            const dy = -v / m * 14;
+            x.beginPath();
+            x.moveTo(a - dx, b - dy);
+            x.lineTo(a + dx, b + dy);
+            x.lineTo(a + dx * .3 - dy * .3, b + dy * .3 + dx * .3);
+            x.stroke();
+          })
+        );
+      }
+
+      const used = [];
+      x.lineJoin = 'round';
+      D.cities.forEach(t => {
+        const g = val(n => t.f[n], f);
+        const [a, b] = P(t.lon, t.lat);
+        let v =
+          layer == 'gust'
+            ? g.gust + ' mph'
+            : layer == 'temp'
+              ? g.temp + '°F'
+              : [
+                  g.snow >= .1 && 'S ' + num(g.snow, 1) + '″',
+                  g.ice >= .01 && 'I ' + num(g.ice, 2) + '″',
+                  g.rain >= .01 && 'R ' + num(g.rain, 2) + '″'
+                ]
+                  .filter(Boolean)
+                  .join(' ') || '0″';
+
+        if (layer == 'now') {
+          v = [
+            g.snow >= .03 && 'S ' + num(g.snow, 1) + '″/hr',
+            g.ice >= .005 && 'I ' + num(g.ice, 2) + '″/hr',
+            g.rain >= .01 && 'R ' + num(g.rain, 2) + '″/hr'
+          ].filter(Boolean).join(' ') || 'Dry';
+        }
+
+        x.font = `${10 * k}px 'JetBrains Mono', monospace`;
+        const name = t.name.toUpperCase();
+        const w = Math.max(x.measureText(name).width, x.measureText(v).width);
+        x.fillStyle = '#E2E8F0';
+        x.beginPath();
+        x.arc(a, b, 2.5 * k, 0, 7);
+        x.fill();
+
+        for (const l of [a + 5 * k, a - 5 * k - w]) {
+          const r = [l, b - 10 * k, l + w, b + 12 * k];
+          if (
+            l < 0 ||
+            r[2] > W ||
+            used.some(u => r[0] < u[2] && r[2] > u[0] && r[1] < u[3] && r[3] > u[1])
+          ) {
+            continue;
+          }
+          used.push(r);
+          x.lineWidth = 3 * k;
+          x.strokeStyle = '#121826';
+          [
+            [name, b - 2 * k, '#94A3B8'],
+            [v, b + 9 * k, '#fff']
+          ].forEach(([s, y, col]) => {
+            x.strokeText(s, l, y);
+            x.fillStyle = col;
+            x.fillText(s, l, y);
+          });
+          break;
+        }
+      });
+
+      if (pin) {
+        const [a, b] = P(pin.lon, pin.lat);
+        x.strokeStyle = '#00E5FF';
+        x.lineWidth = 2 * k;
+        x.beginPath();
+        x.arc(a, b, 7 * k, 0, 7);
+        x.stroke();
+      }
+
+      $('lab').textContent = label(f);
+      legend();
+      popup();
+    }
+
+    function legend() {
+      $('key').innerHTML = (layer == 'precip' ? ['snow', 'ice', 'rain'] : layer == 'now' ? ['now_snow', 'now_ice', 'now_rain'] : [layer])
+        .map(k => {
+          const s = SC[k];
+          const n = s.s.length - 1;
+          // stops are spaced evenly so small ice amounts stay readable
+          return `
+            <div>${s.n} (${s.u.trim()})</div>
+            <div class="bar" style="background: linear-gradient(90deg, ${s.s.map(q => q[1])})"></div>
+            <div class="ticks">${s.s.map((q, i) => `<span>${q[0]}${i == n ? '+' : ''}</span>`).join('')}</div>
+          `;
+        })
+        .join('');
+    }
+
+    function popup() {
+      const el = $('pop');
+      if (!pin) {
+        el.hidden = true;
+        return;
+      }
+
+      const f = +$('t').value;
+      const g = val(n => (pin.f ? pin.f[n] : at(pin.lon, pin.lat, n)), f);
+      const u = layer == 'now' ? '″/hr' : '″';
+
+      el.innerHTML = `
+        <div class="row">
+          <b style="flex: 1">${pin.name || num(pin.lat, 2) + '°N ' + num(-pin.lon, 2) + '°W'}</b>
+          <button id="x" aria-label="Close" style="padding: 0 8px">×</button>
+        </div>
+        <div class="n">
+          ${label(f)}<br>
+          ${g.temp != null ? R(g.temp) : '–'}°F · gust ${R(g.gust)} mph ${dirName(g.u, g.v)}<br>
+          Snow ${num(g.snow, 1)}${u}<br>
+          Ice ${num(g.ice, 2)}${u}<br>
+          Rain ${num(g.rain, 2)}${u}
+        </div>
+        <button id="full" style="margin-top: 8px">Full forecast</button>
+      `;
+
+      el.hidden = false;
+      const [a, b] = P(pin.lon, pin.lat);
+      const cw = c.clientWidth;
+      const ch = c.clientHeight;
+      const px = a / W * cw;
+      const py = b / H * ch;
+
+      el.style.left = Math.max(4, Math.min(cw - el.offsetWidth - 4, px + 12)) + 'px';
+      el.style.top = Math.max(4, Math.min(ch - el.offsetHeight - 4, py + 12)) + 'px';
+
+      $('x').onclick = () => {
+        pin = null;
+        draw();
+      };
+      $('full').onclick = () => {
+        select(pin);
+        scrollTo({ top: 0, behavior: 'smooth' });
+      };
+    }
+
+    function forecast(p) {
+      const s = series(p);
+      const now = Math.max(
+        0,
+        Math.min(s.length - 1, Math.floor((Date.now() - Date.parse(D.start)) / (D.step * 36e5)))
+      );
+      const diff = (f, k) => s[f][k] - (f ? s[f - 1][k] : 0);
+
+      $('hours').innerHTML = s
+        .slice(now, now + 8)
+        .map((g, i) => {
+          const f = now + i;
+          return `
+            <div>
+              ${et(time(f), { hour: 'numeric' })}<br>
+              ${icon(diff(f, 'snow'), diff(f, 'ice'), diff(f, 'rain'), g.sky)}<br>
+              <b>${R(g.temp)}°</b><br>
+              <span class="m">${R(g.gust)} mph</span>
+            </div>
+          `;
+        })
+        .join('');
+
+      const days = {};
+      for (let f = now; f < s.length; f++) {
+        const d = et(time(f), { weekday: 'short', day: 'numeric' });
+        const o = (days[d] ||= { t: [], g: 0, sky: [], snow: 0, ice: 0, rain: 0 });
+        o.t.push(s[f].temp);
+        o.sky.push(s[f].sky);
+        o.g = Math.max(o.g, s[f].gust);
+        for (const k of ['snow', 'ice', 'rain']) {
+          o[k] += diff(f, k);
+        }
+      }
+
+      $('days').innerHTML = Object.entries(days)
+        .slice(0, 7)
+        .map(
+          ([d, o]) => `
+            <div class="day">
+              <span>${d.replace(/[0-9 ,]/g, '')}</span>
+              ${icon(o.snow, o.ice, o.rain, o.sky.reduce((a, b) => a + b) / o.sky.length)}
+              <span>
+                <b>${R(Math.max(...o.t))}°</b>
+                <span class="m">${R(Math.min(...o.t))}°</span>
+              </span>
+              <span class="m">
+                ${
+                  [
+                    o.snow >= .1 && 'Snow ' + num(o.snow, 1) + '″',
+                    o.ice >= .01 && 'Ice ' + num(o.ice, 2) + '″',
+                    o.rain >= .01 && 'Rain ' + num(o.rain, 2) + '″'
+                  ]
+                    .filter(Boolean)
+                    .join(' · ') || 'Dry'
+                }
+                · gusts ${R(o.g)} mph
+              </span>
+            </div>
+          `
+        )
+        .join('');
+    }
+
+    const api = u =>
+      fetch(u).then(r => {
+        if (!r.ok) throw Error(r.status);
+        return r.json();
+      });
+
+    const esc = s =>
+      String(s ?? '').replace(/[&<>"]/g, m => `&#${m.charCodeAt(0)};`);
+
+    async function live(p) {
+      const at_ = `${num(p.lat, 4)},${num(p.lon, 4)}`;
+      const mine = () => p === here;
+
+      $('now').textContent = 'Loading…';
+      $('alerts').innerHTML = '';
+
+      api('https://api.weather.gov/alerts/active?point=' + at_)
+        .then(j => {
+          if (mine()) {
+            $('alerts').innerHTML = j.features
+              .map(
+                f => `
+                  <details class="g al">
+                    <summary><b>${esc(f.properties.event)}</b> · National Weather Service</summary>
+                    <p>${esc(f.properties.headline)}</p>
+                    <p style="white-space: pre-line">${esc(f.properties.description)}</p>
+                  </details>
+                `
+              )
+              .join('');
+          }
+        })
+        .catch(() => {
+          if (mine()) {
+            $('alerts').innerHTML =
+              '<p class="g al">Alerts could not be loaded. Check weather.gov.</p>';
+          }
+        });
+
+      try {
+        const pt = await api('https://api.weather.gov/points/' + at_);
+        const st = (await api(pt.properties.observationStations)).features[0].properties;
+        const o = (
+          await api(
+            `https://api.weather.gov/stations/${st.stationIdentifier}/observations/latest`
+          )
+        ).properties;
+
+        if (!mine()) return;
+
+        const v = k => o[k]?.value;
+        const F = t => (t == null ? '–' : R(t * 9 / 5 + 32));
+        const mph = s => (s == null ? '–' : R(s * .621371));
+
+        $('now').innerHTML = `
+          <div id="big" class="n">${F(v('temperature'))}<small>°F</small></div>
+          <b>${esc(o.textDescription)}</b>
+          <div class="n m">
+            Wind ${mph(v('windSpeed'))} mph, gust ${mph(v('windGust'))}<br>
+            Humidity ${v('relativeHumidity') == null ? '–' : R(v('relativeHumidity'))}%<br>
+            ${esc(st.name)}, ${et(new Date(o.timestamp), { hour: 'numeric', minute: '2-digit' })}
+          </div>
+        `;
+      } catch (e) {
+        if (mine()) {
+          $('now').textContent = 'No current observation for this spot.';
+        }
+      }
+    }
+
+    function select(p) {
+      here = p;
+      const s = $('loc');
+      let i = D.cities.indexOf(p);
+      if (i < 0) {
+        s.querySelector('[value="-1"]')?.remove();
+        s.add(new Option(p.name || `${num(p.lat, 2)}, ${num(p.lon, 2)}`, -1));
+      }
+      s.value = i;
+      live(p);
+      forecast(p);
+    }
+
+    function inside(lo, la, r) {
+      let v = false;
+      for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+        const [a, b] = r[i];
+        const [d, e] = r[j];
+        if ((b > la) != (e > la) && lo < (d - a) * (la - b) / (e - b) + a) {
+          v = !v;
+        }
+      }
+      return v;
+    }
+
+    c.onclick = e => {
+      if (!D) return;
+      const r = c.getBoundingClientRect();
+      const k = W / r.width;
+      const px = (e.clientX - r.left) * k;
+      const py = (e.clientY - r.top) * k;
+      const [lo, la] = LL(px, py);
+
+      const hit = D.cities.find(t => {
+        const [a, b] = P(t.lon, t.lat);
+        return Math.hypot(a - px, b - py) < 12 * k;
+      });
+
+      pin = hit || (S.some(q => inside(lo, la, q)) ? { lon: lo, lat: la } : null);
+      draw();
+    };
+
+    function tabs() {
+      // Current precip is always offered, right after the totals
+      $('tabs').innerHTML = [...new Set(D.plan.maps.flatMap(m => (m == 'precip' ? ['precip', 'now'] : [m])).concat('now'))]
+        .map(
+          m =>
+            `<button data-l="${m}" aria-pressed="${m == layer}">${NAMES[m]}</button>`
+        )
+        .join('');
+      $('tabs').querySelectorAll('button').forEach(b => {
+        b.onclick = () => {
+          layer = b.dataset.l;
+          tabs();
+          draw();
+        };
+      });
+    }
+
+    Promise.all(
+      ['data.json', 'states.json'].map(u =>
+        fetch(u, { cache: 'no-cache' }).then(r => r.json())
+      )
+    )
+      .then(([d, s]) => {
+        D = d;
+        S = s;
+        $('t').max = $('t').value = d.plan.hours / d.step - 1;
+        layer = d.plan.maps[0];
+
+        $('hl').textContent = d.headline;
+        $('disc').textContent = d.discussion;
+        $('meta').textContent = `Issued ${et(new Date(d.issued), {
+          weekday: 'short',
+          hour: 'numeric',
+          minute: '2-digit'
+        })} ET · confidence ${d.confidence}`;
+
+        d.cities.forEach((t, i) => $('loc').add(new Option(t.name, i)));
+        tabs();
+        draw();
+        select(d.cities[0]);
+      })
+      .catch(e => {
+        console.error(e);
+        $('hl').textContent = 'No forecast available yet.';
+      });
+
+    $('loc').onchange = e => {
+      const t = D.cities[e.target.value];
+      if (t) select(t);
+    };
+
+    $('me').onclick = () =>
+      navigator.geolocation?.getCurrentPosition(
+        p => {
+          const { latitude: lat, longitude: lon } = p.coords;
+          if (D && lat > 36.4 && lat < 42.6 && lon > -83 && lon < -73.2) {
+            select({ lat, lon, name: 'My location' });
+          } else {
+            alert('That location is outside the Mid-Atlantic coverage area.');
+          }
+        },
+        () => alert('Location is unavailable.')
+      );
+
+    $('t').oninput = () => D && draw();
+    addEventListener('resize', () => D && draw());
+  </script>
+</body>
+</html>
