@@ -32,31 +32,40 @@ CITIES.update({"Baltimore": (39.29, -76.61), "Harrisburg": (40.27, -76.88), "All
     "Lynchburg": (37.41, -79.14), "Charleston WV": (38.35, -81.63), "Morgantown": (39.63, -79.96),
     "Bristol": (36.60, -82.19)})
 STATIONS = ["KDCA", "KPHL", "KRIC", "KPIT", "KROA", "KACY"]
-UA = {"User-Agent": os.getenv("CONTACT", "midatlantic-forecast (set CONTACT)")}
+UA = {"User-Agent": os.getenv("CONTACT") or "RAIny-forecast (set CONTACT)"}
 STEP = 3
 SPAN = 168  # the app shows 7 days; Grok picks how much of it the map covers, enough for the whole storm
 NWS_WEIGHT = 0.6
 
-def get(url, wait=65, **kw):
+def get(url, wait=65, timeout=60, **kw):
     """
-    GET a URL with retries on 429 or 5xx. Returns the JSON object.
+    GET a URL, retrying on timeouts, dropped connections, 429 and 5xx. Returns the JSON object.
     """
     for attempt in range(4):
-        r = requests.get(url, timeout=60, **kw)
-        if r.status_code == 429 or r.status_code >= 500:
-            time.sleep(wait); continue
-        r.raise_for_status(); return r.json()
-    r.raise_for_status()
+        last = attempt == 3
+        try:
+            r = requests.get(url, timeout=timeout, **kw)
+        except (requests.ConnectionError, requests.Timeout) as e:
+            if last:
+                raise
+            print(f"retrying {url}: {type(e).__name__}")
+            time.sleep(wait)
+            continue
+        if not last and (r.status_code == 429 or r.status_code >= 500):
+            time.sleep(wait)
+            continue
+        r.raise_for_status()
+        return r.json()
 
 def fetch(points, models, hours):
     """
-    Fetch raw model data for many points, in batches of 50.
+    Fetch raw model data for many points, in batches of 25.
     Returns a list of JSON objects, one per point.
     """
     out = []
-    for i in range(0, len(points), 50):
-        b = points[i:i + 50]
-        j = get("https://api.open-meteo.com/v1/forecast", params={
+    for i in range(0, len(points), 25):  # smaller batches answer faster
+        b = points[i:i + 25]
+        j = get("https://api.open-meteo.com/v1/forecast", timeout=120, params={
             "latitude": ",".join(str(p[0]) for p in b), "longitude": ",".join(str(p[1]) for p in b),
             "hourly": ",".join(VARS), "models": ",".join(models), "forecast_hours": hours,
             "wind_speed_unit": "mph", "timezone": "GMT"})
