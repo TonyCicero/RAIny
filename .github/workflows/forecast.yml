@@ -30,7 +30,7 @@ jobs:
         run: |
           git config user.name forecast-bot
           git config user.email forecast-bot@users.noreply.github.com
-          git add site/data.json site/archive
+          git add -A site $([ -d data ] && echo data)
           git commit -m "forecast update" && git push
       - uses: actions/upload-pages-artifact@v3
         with:

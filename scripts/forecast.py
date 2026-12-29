@@ -125,7 +125,7 @@ def nws_series(point):
                 if key in ("g", "s"):
                     value *= .621371  # km/h to mph
                 for h in range(n):
-                    out[key][(t0 + dt.timedelta(hours=h)).strftime("%Y-%m-%dT%H:00")] = value
+                    out[key][(t0 + dt.timedelta(hours=h + (key == "p"))).strftime("%Y-%m-%dT%H:00")] = value
         return out
     except Exception as e:
         if getattr(getattr(e, "response", None), "status_code", None) != 404:  # 404 = outside coverage
@@ -143,7 +143,7 @@ def process(raw, models, hours, nws=None):
     Blend NWS numbers with raw models hour by hour, then apply our own precipitation typing.
     """
     h, frames, nws = raw["hourly"], [], nws or {}
-    total = {"snow": 0.0, "ice": 0.0, "rain": 0.0}
+    total = {"snow": 0.0, "ice": 0.0, "rain": 0.0, "liq": 0.0}  # liq: all precip as water
     mean = lambda xs: sum(xs) / len(xs) if xs else None
 
     def blend(n, m):
@@ -175,6 +175,7 @@ def process(raw, models, hours, nws=None):
                 snow = 0 if warm_aloft else snow_inches(t, rh, liquid)
                 ice = liquid / 25.4 if warm_aloft and t <= 0 else 0
                 total["snow"] += snow
+                total["liq"] += liquid / 25.4
                 total["ice"] += ice
                 # whatever did not fall as snow or ice is rain, including the rain half of a mix
                 ratio = min(14, max(7, 7 - (t - .5) * .82))
@@ -361,10 +362,12 @@ def main():
         choice["hours"] = needed
     note = {"headline": "Automated model blend", "discussion": "Forecaster review unavailable for this run.",
             "confidence": "low"}
+    adjustments = []
     if not is_mock:
         try:
             note = review({n: city_values(f[:choice["hours"] // STEP]) for n, f in zip(CITIES, city_frames)}, observations(), choice)
-            adjust(points, frames, note.get("adjustments", []))
+            adjustments = note.get("adjustments", [])
+            adjust(points, frames, adjustments)
         except Exception as e:
             print("review failed:", e)
     data = {"issued": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),

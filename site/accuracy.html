@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>RAIny · Forecast accuracy</title>
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      body {
+        margin: 0;
+        background: #0a0e17;
+        color: #e2e8f0;
+        font:
+          15px/1.5 "Space Grotesk",
+          system-ui,
+          sans-serif;
+      }
+      main {
+        max-width: 760px;
+        margin: auto;
+        padding: 16px;
+      }
+      a {
+        color: #00e5ff;
+      }
+      .m {
+        color: #94a3b8;
+      }
+      .g {
+        background: rgba(15, 23, 42, 0.72);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        border-radius: 12px;
+        padding: 14px;
+        margin-top: 12px;
+        overflow-x: auto;
+      }
+      select {
+        font: inherit;
+        background: #121826;
+        color: #e2e8f0;
+        border: 1px solid #2a364f;
+        border-radius: 999px;
+        padding: 6px 14px;
+        margin-right: 8px;
+      }
+      button {
+        font: inherit;
+        background: #121826;
+        color: #e2e8f0;
+        border: 1px solid #2a364f;
+        border-radius: 999px;
+        padding: 6px 16px;
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        color: #00e5ff;
+        border-color: #00e5ff;
+      }
+      canvas {
+        border-radius: 12px;
+        cursor: crosshair;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-variant-numeric: tabular-nums;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 6px 8px;
+        border-top: 1px solid #1e293b;
+      }
+      th {
+        color: #94a3b8;
+        font-weight: 400;
+      }
+      .bar {
+        height: 8px;
+        border-radius: 99px;
+        background: #2979ff;
+        min-width: 2px;
+      }
+      .us td:first-child {
+        color: #00e5ff;
+        font-weight: 700;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="index.html">← Back to RAIny</a>
+      <h1>Forecast accuracy</h1>
+      <p id="meta" class="m">Loading…</p>
+      <p>
+        <button id="tab-s" aria-pressed="true">Scores</button>
+        <button id="tab-m" aria-pressed="false">Map</button>
+      </p>
+      <div id="scores">
+        <select id="v" aria-label="Measure">
+          <option value="snow">Snow amount</option>
+          <option value="temp">Temperature</option>
+          <option value="gust">Wind gusts</option>
+          <option value="precip">Precipitation</option></select
+        ><select id="l" aria-label="Lead time">
+          <option>0-24 h</option>
+          <option>24-48 h</option>
+          <option>48-72 h</option>
+          <option>3-7 days</option>
+        </select>
+        <div class="g" id="out"></div>
+        <div class="g" id="types"></div>
+        <p class="m">
+          Average miss: how far off the forecast was, typically. Lower is better. Bias above zero
+          means too high, below zero too low. Wet/dry score runs from 0 to 1, higher is better.
+          Scores use 3-hour periods at 11 airports, comparing each published forecast with the
+          newest run of each model available at that time. RAIny’s figures are for the nearest city,
+          and its precipitation is estimated from snow, ice and rain totals. Observations are from
+          the Iowa Environmental Mesonet. Gusts count only when an airport reported one, which
+          favors higher forecasts. Snow is scored on 24-hour totals at the forecast cities, only
+          where snow was forecast or observed. Ice amounts are not scored.
+        </p>
+      </div>
+      <div id="map" hidden>
+        <p>
+          <select id="mv" aria-label="Measure">
+            <option value="snow">Snow</option>
+            <option value="temp">Temperature</option>
+            <option value="gust">Wind gusts</option>
+            <option value="precip">Precipitation</option></select
+          ><select id="run" aria-label="Forecast run"></select
+          ><select id="day" aria-label="Day"></select>
+        </p>
+        <canvas id="c" role="img" aria-label="Map of forecast minus observed"></canvas>
+        <div
+          style="
+            height: 10px;
+            border-radius: 99px;
+            background: linear-gradient(90deg, #2979ff, #334155, #f97316);
+            margin-top: 10px;
+          "
+        ></div>
+        <div id="scale" class="m" style="display: flex; justify-content: space-between"></div>
+        <p id="info" class="g">Tap the map to compare forecast and outcome.</p>
+        <p class="m">
+          Each day is the 24 hours ending at 12 UTC (7 AM EST). Blue: more happened than forecast.
+          Orange: less happened than forecast. Snow uses the NOHRSC National Snowfall Analysis.
+          Other measures are shown at airports.
+        </p>
+      </div>
+    </main>
+    <script>
+      const $ = (i) => document.getElementById(i),
+        NAMES = {
+          gfs_seamless: "GFS (US)",
+          ecmwf_ifs025: "ECMWF (European)",
+          gem_seamless: "GEM (Canadian)",
+          icon_seamless: "ICON (German)",
+        },
+        U = { snow: "″", temp: "°F", gust: " mph", precip: "″" };
+      let D;
+      function show() {
+        const v = $("v").value,
+          r = D.results[v]?.[$("l").value];
+        if (!r) {
+          $("out").textContent =
+            "Not enough data yet. Scores appear once forecast times have passed.";
+          return;
+        }
+        const rows = Object.entries(r).sort((a, b) => a[1].mae - b[1].mae),
+          max = Math.max(...rows.map((x) => x[1].mae)) || 1,
+          d = (v) => v.toFixed($("v").value == "precip" ? 3 : 1);
+        $("out").innerHTML =
+          (rows[0][1].n < 100
+            ? '<p class="m">Small sample so far: treat the ranking with caution.</p>'
+            : "") +
+          `<table><tr><th>Source</th><th>Average miss</th><th style="width:25%"></th><th>Bias</th>${v == "precip" ? "<th>Wet/dry</th>" : ""}<th>Cases</th></tr>` +
+          rows
+            .map(
+              ([s, x]) =>
+                `<tr class="${s.startsWith("RAIny") ? "us" : ""}"><td>${NAMES[s] || s}</td><td>${d(x.mae)}${U[v]}</td><td><div class="bar" style="width:${(100 * x.mae) / max}%"></div></td><td>${x.bias > 0 ? "+" : ""}${d(x.bias)}</td>${v == "precip" ? `<td>${x.csi ?? "–"}</td>` : ""}<td>${x.n}</td></tr>`,
+            )
+            .join("") +
+          "</table>";
+      }
+      fetch("verify.json", { cache: "no-cache" })
+        .then((r) => r.json())
+        .then((j) => {
+          D = j;
+          $("meta").textContent =
+            `Last ${j.days} days, ${j.forecasts} forecasts. Updated ${new Date(j.updated).toLocaleString()}.`;
+          $("types").innerHTML =
+            "<b>Rain, snow or ice called correctly</b><br>" +
+            (Object.entries(j.types)
+              .map(([s, t]) => `${s}: ${t.pct}% of ${t.n} wet periods`)
+              .join("<br>") || "No observed precipitation scored yet.");
+          runs();
+          show();
+        })
+        .catch(() => {
+          $("meta").textContent = "No results yet. They appear after the first accuracy run.";
+          $("scores").hidden = true;
+        });
+      $("v").onchange = $("l").onchange = () => D && show();
+      const c = $("c"),
+        x = c.getContext("2d"),
+        FULL = { snow: 6, temp: 10, gust: 20, precip: 1 },
+        W = 1000,
+        H = 841,
+        P = (lo, la) => [((lo + 83) / 10) * W, ((42.75 - la) / 6.5) * H];
+      c.width = W;
+      c.height = H;
+      c.style.width = "100%";
+      let S,
+        cells = [];
+      fetch("states.json")
+        .then((r) => r.json())
+        .then((s) => {
+          S = s;
+          draw();
+        });
+      function color(t) {
+        const a = [51, 65, 85],
+          b = t < 0 ? [41, 121, 255] : [249, 115, 22],
+          k = Math.min(1, Math.abs(t));
+        return `rgb(${a.map((v, i) => Math.round(v + (b[i] - v) * k))})`;
+      }
+      const et = (t, o) =>
+        new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", ...o });
+      function runs() {
+        const list = [...new Set((D.maps || []).map((m) => m.run))].sort().reverse();
+        $("run").innerHTML = list
+          .map(
+            (r) =>
+              `<option value="${r}">Run of ${et(r, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</option>`,
+          )
+          .join("");
+        days();
+      }
+      function days() {
+        const list = (D.maps || [])
+          .filter((m) => m.run == $("run").value)
+          .map((m) => m.end)
+          .sort();
+        $("day").innerHTML = list
+          .map(
+            (e) =>
+              `<option value="${e}">Day ending ${et(e, { weekday: "short", month: "short", day: "numeric" })}</option>`,
+          )
+          .join("");
+        draw();
+      }
+      function draw() {
+        if (!D || !S || $("map").hidden) return;
+        const v = $("mv").value,
+          m = (D.maps || []).find((m) => m.end == $("day").value && m.run == $("run").value),
+          rows = m?.[v] || [];
+        x.fillStyle = "#121826";
+        x.fillRect(0, 0, W, H);
+        cells = rows.map(([la, lo, f, o]) => {
+          const [a, b] = P(lo, la);
+          return { a, b, f, o };
+        });
+        if (v == "snow")
+          cells.forEach((p) => {
+            if (Math.max(p.f, p.o) >= 0.1) {
+              x.fillStyle = color((p.f - p.o) / FULL.snow);
+              x.fillRect(p.a - 25, p.b - 32.5, 51, 66);
+            }
+          });
+        x.strokeStyle = "#64748B";
+        x.lineWidth = 1.5;
+        S.forEach((r) => {
+          x.beginPath();
+          r.forEach((p, i) => x[i ? "lineTo" : "moveTo"](...P(...p)));
+          x.closePath();
+          x.stroke();
+        });
+        if (v != "snow")
+          cells.forEach((p) => {
+            x.fillStyle = color((p.f - p.o) / FULL[v]);
+            x.beginPath();
+            x.arc(p.a, p.b, 16, 0, 7);
+            x.fill();
+            x.fillStyle = "#fff";
+            x.font = "22px system-ui";
+            x.fillText(
+              (p.f > p.o ? "+" : "") + (p.f - p.o).toFixed(v == "precip" ? 2 : 0),
+              p.a + 20,
+              p.b + 7,
+            );
+          });
+        $("scale").innerHTML =
+          `<span>-${FULL[v]}${U[v]} or more</span><span>on target</span><span>+${FULL[v]}${U[v]} or more</span>`;
+        $("info").textContent = !D.maps?.length
+          ? "No day is ready yet." +
+            (D.first_map
+              ? ` The first can be scored after ${et(D.first_map, { weekday: "short", month: "short", day: "numeric", hour: "numeric" })} ET, on the next accuracy run.`
+              : "")
+          : !m
+            ? "No verified data yet for this selection."
+            : rows.length
+              ? `${m.lead} ahead. Tap the map to compare forecast and outcome.`
+              : v == "snow" && m.snow
+                ? "No snow forecast or observed."
+                : "No verified data yet for this selection.";
+      }
+      c.onclick = (e) => {
+        const r = c.getBoundingClientRect(),
+          px = ((e.clientX - r.left) * W) / r.width,
+          py = ((e.clientY - r.top) * H) / r.height,
+          v = $("mv").value,
+          p = cells.reduce(
+            (b, q) =>
+              !b || Math.hypot(q.a - px, q.b - py) < Math.hypot(b.a - px, b.b - py) ? q : b,
+            null,
+          );
+        if (p && Math.hypot(p.a - px, p.b - py) < 60)
+          $("info").textContent =
+            `Forecast ${p.f}${U[v]}, observed ${p.o}${U[v]}, difference ${p.f > p.o ? "+" : ""}${(p.f - p.o).toFixed(2)}${U[v]}`;
+      };
+      function tab(map) {
+        $("map").hidden = !map;
+        $("scores").hidden = map;
+        $("tab-m").setAttribute("aria-pressed", map);
+        $("tab-s").setAttribute("aria-pressed", !map);
+        draw();
+      }
+      $("tab-s").onclick = () => tab(false);
+      $("tab-m").onclick = () => tab(true);
+      $("mv").onchange = $("day").onchange = draw;
+      $("run").onchange = days;
+    </script>
+  </body>
+</html>

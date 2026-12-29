@@ -1,0 +1,37 @@
+name: verify
+on:
+  schedule:
+    - cron: "47 11 * * *"
+  workflow_dispatch:
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+concurrency:
+  group: forecast   # never run at the same time as a forecast
+jobs:
+  score:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests==2.32.3 netCDF4==1.7.2
+      - run: python scripts/verify.py
+        env:
+          SNOW_UNITS: ${{ vars.SNOW_UNITS }}
+      - name: Save results
+        run: |
+          git config user.name forecast-bot
+          git config user.email forecast-bot@users.noreply.github.com
+          git add -A site $([ -d data ] && echo data)
+          git commit -m "accuracy update" && git push
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
