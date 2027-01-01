@@ -152,6 +152,17 @@
       border-top: 1px solid #1E293B;
     }
 
+    #play {
+      width: 44px;
+      padding: 6px 0;
+      text-align: center;
+    }
+
+    /* room for the longest label, so the slider keeps its size while playing */
+    #lab {
+      min-width: 17ch;
+    }
+
     #wrap {
       position: relative;
       margin-top: 10px;
@@ -248,6 +259,8 @@
       <h2>Map</h2>
       <div class="row">
         <span id="tabs" class="row"></span>
+        <button id="play" aria-label="Play">▶&#xFE0E;</button>
+        <button id="loop" aria-pressed="true">Loop</button>
         <input id="t" type="range" min="0" value="0" aria-label="Forecast time">
         <span id="lab" class="n"></span>
       </div>
@@ -918,7 +931,46 @@
         () => alert('Location is unavailable.')
       );
 
-    $('t').oninput = () => D && draw();
+    // Map animation: one forecast step per tick, holding on the last step before looping
+    let timer = null;
+
+    function play(on) {
+      clearTimeout(timer);
+      timer = on ? setTimeout(tick, 400) : null;
+      $('play').textContent = on ? '❚❚' : '▶\uFE0E';
+      $('play').setAttribute('aria-label', on ? 'Pause' : 'Play');
+    }
+
+    function tick() {
+      const t = $('t');
+      const last = +t.max;
+      if (+t.value >= last && !looping()) return play(false);
+      t.value = +t.value >= last ? 0 : +t.value + 1;
+      draw();
+      if (+t.value >= last && !looping()) return play(false);
+      timer = setTimeout(tick, +t.value >= last ? 1500 : 400);
+    }
+
+    const looping = () => $('loop').getAttribute('aria-pressed') == 'true';
+
+    $('play').onclick = () => {
+      if (!D) return;
+      if (timer) return play(false);
+      if (+$('t').value >= +$('t').max) {
+        $('t').value = 0;
+        draw();
+      }
+      play(true);
+    };
+
+    $('loop').onclick = () => $('loop').setAttribute('aria-pressed', !looping());
+
+    // Moving the slider by hand pauses the animation
+    $('t').oninput = () => {
+      if (!D) return;
+      play(false);
+      draw();
+    };
     addEventListener('resize', () => D && draw());
   </script>
 </body>
