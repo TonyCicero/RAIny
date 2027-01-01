@@ -1,0 +1,244 @@
+/* Bottom navigation and place picker, used by every page */
+:root {
+  --nav: calc(58px + env(safe-area-inset-bottom, 0px));
+}
+
+body {
+  padding-bottom: var(--nav);
+}
+
+.nav {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 20;
+  display: flex;
+  justify-content: center;
+  height: var(--nav);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  background: rgba(10, 14, 23, .94);
+  backdrop-filter: blur(16px);
+  border-top: 1px solid #1E293B;
+}
+
+.nav a {
+  flex: 1;
+  max-width: 160px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: #94A3B8;
+  font-size: 12px;
+  text-decoration: none;
+}
+
+.nav a[aria-current] {
+  color: #00E5FF;
+}
+
+.ic {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.placebar {
+  min-width: 0;
+}
+
+.placebar .top,
+.placebar .chips {
+  display: flex;
+  gap: 8px;
+}
+
+.placebar .chips {
+  margin-top: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.placebar .chips:empty {
+  display: none;
+}
+
+.placebar button,
+.picker button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  font: inherit;
+  color: #E2E8F0;
+  background: #121826;
+  border: 1px solid #2A364F;
+  border-radius: 999px;
+  padding: 6px 14px;
+  cursor: pointer;
+}
+
+.placebar .place {
+  flex: 1;
+  min-width: 0;
+}
+
+.placebar .place span {
+  flex: 1;
+  text-align: left;
+}
+
+.placebar .place span,
+.placebar .chips button,
+.picker .pick span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.placebar .chips button {
+  display: block;
+  flex: none;
+  max-width: 180px;
+  min-height: 36px;
+  padding: 4px 14px;
+}
+
+.placebar .chips button[aria-pressed="true"] {
+  color: #00E5FF;
+  border-color: #00E5FF;
+}
+
+.star,
+.picker .tool {
+  flex: none;
+  width: 42px;
+  padding: 0 !important;
+  justify-content: center;
+}
+
+.star[aria-pressed="true"] {
+  color: #FACC15 !important;
+}
+
+.star[aria-pressed="true"] .ic {
+  fill: currentColor;
+}
+
+.picker {
+  width: min(520px, 100%);
+  max-width: none;
+  max-height: min(720px, 92dvh);
+  padding: 16px;
+  color: #E2E8F0;
+  background: #0F172A;
+  border: 1px solid #2A364F;
+  border-radius: 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  font: 15px/1.4 'Space Grotesk', system-ui, sans-serif;
+}
+
+.picker::backdrop {
+  background: rgba(0, 0, 0, .6);
+}
+
+.picker header,
+.picker li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.picker header h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: 0;
+  text-transform: none;
+  color: inherit;
+}
+
+.picker input {
+  width: 100%;
+  min-width: 0;
+  flex: 1;
+  min-height: 46px;
+  padding: 8px 14px;
+  font: inherit;
+  font-size: 16px; /* smaller text makes iPhones zoom in on focus */
+  color: inherit;
+  background: #121826;
+  border: 1px solid #2A364F;
+  border-radius: 12px;
+}
+
+.picker form {
+  margin: 12px 0;
+}
+
+.picker h3 {
+  margin: 16px 0 4px;
+  font-size: 12px;
+  font-weight: 400;
+  letter-spacing: .1em;
+  text-transform: uppercase;
+  color: #94A3B8;
+}
+
+.picker ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.picker li {
+  padding: 4px 0;
+  border-top: 1px solid #1E293B;
+}
+
+.picker .pick {
+  flex: 1;
+  min-width: 0;
+  display: block;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-radius: 8px;
+  padding: 4px 8px;
+}
+
+.picker .pick span {
+  display: block;
+}
+
+.picker small,
+.picker .note {
+  color: #94A3B8;
+  font-size: 13px;
+}
+
+.picker .note {
+  margin: 8px 0;
+}
+
+.placebar :focus-visible,
+.picker :focus-visible,
+.nav :focus-visible {
+  outline: 2px solid #00E5FF;
+  outline-offset: 2px;
+}
+
+@media (max-width: 600px) {
+  .picker {
+    width: 100%;
+    margin: auto 0 0;
+    border-radius: 16px 16px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}

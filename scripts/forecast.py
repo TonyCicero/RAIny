@@ -233,7 +233,9 @@ def alerts():
     Fetch active weather alerts for the specified area.
     """
     try:
-        j = get("https://api.weather.gov/alerts/active", params={"area": "VA,WV,MD,DE,DC,PA,NJ"}, headers=UA)
+        # status=actual leaves out the test messages NWS sends to check its systems
+        j = get("https://api.weather.gov/alerts/active", headers=UA,
+                params={"area": "VA,WV,MD,DE,DC,PA,NJ", "status": "actual"})
         return sorted({f["properties"]["event"] for f in j["features"]})
     except Exception as e:
         print("alerts failed", e)

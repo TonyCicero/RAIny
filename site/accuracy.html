@@ -2,8 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
     <title>RAIny · Forecast accuracy</title>
+    <link rel="stylesheet" href="shared.css" />
     <style>
       :root {
         color-scheme: dark;
@@ -20,7 +21,7 @@
       main {
         max-width: 760px;
         margin: auto;
-        padding: 16px;
+        padding: calc(16px + env(safe-area-inset-top, 0px)) 16px 16px;
       }
       a {
         color: #00e5ff;
@@ -110,7 +111,6 @@
   </head>
   <body>
     <main>
-      <a href="index.html">← Back to RAIny</a>
       <h1>Forecast accuracy</h1>
       <p id="meta" class="m">Loading…</p>
       <p>
@@ -189,6 +189,7 @@
         </p>
       </div>
     </main>
+    <script src="shared.js"></script>
     <script>
       const $ = (i) => document.getElementById(i),
         NAMES = {
