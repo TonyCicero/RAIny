@@ -15,6 +15,10 @@ except ImportError:
     pass
 
 SITE = Path(__file__).resolve().parent.parent / "site"
+GUIDANCE = SITE.parent / "data" / "guidance"  # what every source said at publish time, for verify.py
+# Raise this whenever the way forecasts are made changes, and name it in verify.py: scores are kept apart by method.
+# 1 = blend with small Grok adjustments (not tagged), 2 = Grok issues the forecast
+METHOD = 2
 MENU = ["gfs_seamless", "ecmwf_ifs025", "gem_seamless", "icon_seamless"]
 PRODUCTS = ["precip", "gust", "temp"]  # precip = snow, ice and rain together
 VARS = ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_gusts_10m",
@@ -65,7 +69,7 @@ def get(url, wait=65, timeout=60, **kw):
         r.raise_for_status()
         return r.json()
 
-def fetch(points, models, hours):
+def fetch(points, models, hours, variables=VARS):
     """
     Fetch raw model data for many points, in batches of 25.
     Returns a list of JSON objects, one per point.
@@ -75,7 +79,7 @@ def fetch(points, models, hours):
         b = points[i:i + 25]
         j = get("https://api.open-meteo.com/v1/forecast", timeout=120, params={
             "latitude": ",".join(str(p[0]) for p in b), "longitude": ",".join(str(p[1]) for p in b),
-            "hourly": ",".join(VARS), "models": ",".join(models), "forecast_hours": hours,
+            "hourly": ",".join(variables), "models": ",".join(models), "forecast_hours": hours,
             "wind_speed_unit": "mph", "timezone": "GMT"})
         out += j if isinstance(j, list) else [j]
         time.sleep(15)
@@ -111,7 +115,7 @@ def nws_series(point):
     NWS gridpoint numbers for one point, as {variable: {UTC hour: value}}. Empty outside NWS coverage.
     """
     names = {"temperature": "t", "relativeHumidity": "rh", "quantitativePrecipitation": "p",
-             "windGust": "g", "windSpeed": "s", "windDirection": "d", "skyCover": "sky"}
+             "windGust": "g", "windSpeed": "s", "windDirection": "d", "skyCover": "sky", "snowfallAmount": "sn"}
     try:
         meta = get(f"https://api.weather.gov/points/{point[0]:.4f},{point[1]:.4f}", wait=3, headers=UA)
         url = meta["properties"].get("forecastGridData")
@@ -128,11 +132,12 @@ def nws_series(point):
                 m = re.fullmatch(r"P(?:(\d+)D)?(?:T(?:(\d+)H)?)?", dur)
                 n = max(1, int(m[1] or 0) * 24 + int(m[2] or 0))
                 t0 = dt.datetime.fromisoformat(start).astimezone(dt.timezone.utc)
-                value = item["value"] / n if key == "p" else item["value"]  # spread precip over its hours
+                amount = key in ("p", "sn")
+                value = item["value"] / n if amount else item["value"]  # spread amounts over their hours
                 if key in ("g", "s"):
                     value *= .621371  # km/h to mph
                 for h in range(n):
-                    out[key][(t0 + dt.timedelta(hours=h + (key == "p"))).strftime("%Y-%m-%dT%H:00")] = value
+                    out[key][(t0 + dt.timedelta(hours=h + amount)).strftime("%Y-%m-%dT%H:00")] = value
         return out
     except Exception as e:
         if getattr(getattr(e, "response", None), "status_code", None) != 404:  # 404 = outside coverage
@@ -275,6 +280,49 @@ def guidance(raw, nws):
             out[source] = rows
     return out
 
+def source_steps(raw, source, nws):
+    """
+    One source's own forecast at one place, unblended: [temp F, peak gust mph, precip inches] per step.
+    None where the source has no data.
+    """
+    times = raw["hourly"]["time"]
+    if source == "NWS":
+        columns = [[nws.get(k, {}).get(t) for t in times] for k in ("t", "g", "p")]
+    else:
+        columns = [raw["hourly"].get(f"{v}_{source}") or [None] * len(times)
+                   for v in ("temperature_2m", "wind_gusts_10m", "precipitation")]
+    change = (lambda v: round(sum(v) / len(v) * 9 / 5 + 32, 1), lambda v: round(max(v), 1),
+              lambda v: round(sum(v) / 25.4, 3))
+    return [[None if None in (part := column[i:i + STEP]) else f(part) for f, column in zip(change, columns)]
+            for i in range(0, SPAN, STEP)]
+
+def source_snow(raw, source, nws, snow):
+    """
+    One source's own snowfall in inches for each hour from the start, not our estimate. It stays hourly so that
+    daily totals are exact: 3 h periods would blur snow across the 12 UTC start of the observed day.
+    """
+    if source == "NWS":
+        fell, unit = nws.get("sn", {}), 25.4  # mm
+    else:
+        h = snow["hourly"] if snow else {"time": []}
+        fell, unit = dict(zip(h["time"], h.get(f"snowfall_{source}") or [])), 2.54  # cm
+    t0 = dt.datetime.fromisoformat(raw["hourly"]["time"][0])
+    # an amount stamped 13:00 fell between 12:00 and 13:00
+    values = [fell.get((t0 + dt.timedelta(hours=i + 1)).strftime("%Y-%m-%dT%H:00")) for i in range(SPAN)]
+    return [None if v is None else round(v / unit, 3) for v in values]
+
+def save_guidance(stamp, raw, nws, blend, snow):
+    """
+    Save what every source and the plain blend said at each city, so verify.py can score them against us later.
+    """
+    sources = {source: {n: source_steps(r, source, w) for n, r, w in zip(CITIES, raw, nws)} for source in MENU + ["NWS"]}
+    hourly = {source: {n: source_snow(r, source, w, s) for n, r, w, s in zip(CITIES, raw, nws, snow)} for source in sources}
+    keep = ("snow", "ice", "rain", "gust", "temp")
+    GUIDANCE.mkdir(parents=True, exist_ok=True)
+    (GUIDANCE / f"{stamp}.json").write_text(json.dumps({
+        "sources": sources, "hourly_snow": hourly, "blend": {n: [{k: f[k] for k in keep} for f in frames] for n, frames in zip(CITIES, blend)}},
+        separators=(",", ":")))
+
 def read_forecast(reply):
     """
     Check Grok's numbers: {place: [{field: value} or None per period]}. Raises if too much is missing.
@@ -414,18 +462,20 @@ def main():
     frames = [process(r, MENU, SPAN, n) for r, n in zip(raw, nws)]
     start = raw[0]["hourly"]["time"][0]
     first = len(grid_pts)
+    blend, forecaster = frames[first:], "blend"
     note = {"headline": "Automated model blend", "discussion": "Forecaster unavailable for this run. "
             "The maps show a blend of National Weather Service and model data.", "confidence": "low"}
     if not is_mock:
         try:
             sources = [guidance(r, n) for r, n in zip(raw[first:], nws[first:])]
             reply, forecast = grok_forecast(start, sources, observations(), alerts())
-            frames, note = draw_maps(points, frames, forecast), reply
+            frames, note, forecaster = draw_maps(points, frames, forecast), reply, "grok"
             print("model review:", note.get("model_review"))
         except Exception as e:
             print("Grok forecast failed, publishing the model blend:", repr(e))
     data = {"issued": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
             "start": start + "Z", "step": STEP, "lats": LATS, "lons": LONS,
+            "method": METHOD, "forecaster": forecaster,  # forecaster is "blend" when Grok was unavailable
             "plan": {"maps": PRODUCTS, "models": MENU, "hours": SPAN},
             "nws_share": round(sum(map(bool, nws)) / len(nws), 2), "grid": frames[:first],
             "cities": [{"name": n, "lat": CITIES[n][0], "lon": CITIES[n][1], **city_values(f), "f": f}
@@ -434,7 +484,14 @@ def main():
     text = json.dumps(data, separators=(",", ":"))
     (SITE / "data.json").write_text(text)
     if not is_mock:
-        (SITE / "archive" / f"{data['issued'][:13]}.json").write_text(text)
+        stamp = data["issued"][:13]
+        (SITE / "archive" / f"{stamp}.json").write_text(text)
+        try:
+            snow = fetch(list(CITIES.values()), MENU, SPAN, ["snowfall"])
+        except Exception as e:
+            print("model snowfall unavailable, it will not be scored for this run:", repr(e))
+            snow = [None] * len(CITIES)
+        save_guidance(stamp, raw[first:], nws[first:], blend, snow)
 
 if __name__ == "__main__":
     main()

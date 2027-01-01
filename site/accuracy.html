@@ -43,7 +43,8 @@
         border: 1px solid #2a364f;
         border-radius: 999px;
         padding: 6px 14px;
-        margin-right: 8px;
+        margin: 0 8px 8px 0;
+        max-width: 100%;
       }
       button {
         font: inherit;
@@ -83,6 +84,24 @@
         background: #2979ff;
         min-width: 2px;
       }
+      .better {
+        color: #34d399;
+      }
+      .worse {
+        color: #fb923c;
+      }
+      h2 {
+        font-size: 18px;
+        margin: 0;
+      }
+      h3 {
+        font-size: 15px;
+        margin: 16px 0 4px;
+      }
+      summary {
+        cursor: pointer;
+        margin-top: 8px;
+      }
       .us td:first-child {
         color: #00e5ff;
         font-weight: 700;
@@ -96,10 +115,12 @@
       <p id="meta" class="m">Loading…</p>
       <p>
         <button id="tab-s" aria-pressed="true">Scores</button>
+        <button id="tab-t" aria-pressed="false">Storms</button>
         <button id="tab-m" aria-pressed="false">Map</button>
       </p>
       <div id="scores">
-        <select id="v" aria-label="Measure">
+        <select id="method" aria-label="Forecast method"></select
+        ><select id="v" aria-label="Measure">
           <option value="snow">Snow amount</option>
           <option value="temp">Temperature</option>
           <option value="gust">Wind gusts</option>
@@ -113,14 +134,31 @@
         <div class="g" id="out"></div>
         <div class="g" id="types"></div>
         <p class="m">
+          “RAIny vs. this source” says whether the gap in average miss is real or could be luck. It is a 95%
+          range found by resampling whole days, since errors on one day tend to go together. We call it too
+          early with fewer than <span id="min">10</span> days of weather. Forecasts made by different methods
+          are scored apart, and they saw different weather, so don’t compare one method’s scores with another’s.
+        </p>
+        <p class="m">
           Average miss: how far off the forecast was, typically. Lower is better. Bias above zero
           means too high, below zero too low. Wet/dry score runs from 0 to 1, higher is better.
-          Scores use 3-hour periods at 11 airports, comparing each published forecast with the
-          newest run of each model available at that time. RAIny’s figures are for the nearest city,
-          and its precipitation is estimated from snow, ice and rain totals. Observations are from
+          Scores use 3-hour periods at 11 airports, comparing each published forecast with what every other
+          source said at that moment. All sources are read at the nearest city, except that model scores for
+          the original blend are read at the airport. Precipitation for RAIny and the plain blend is estimated
+          from snow, ice and rain totals. The plain blend is the average RAIny starts from, before Grok makes
+          its forecast. Observations are from
           the Iowa Environmental Mesonet. Gusts count only when an airport reported one, which
           favors higher forecasts. Snow is scored on 24-hour totals at the forecast cities, only
           where snow was forecast or observed. Ice amounts are not scored.
+        </p>
+      </div>
+      <div id="storms" hidden>
+        <div id="cards"></div>
+        <p class="m">
+          A storm is any day with 3″ of snow in one city or 1″ in three, 1″ of precipitation at two airports, or
+          gusts of 50 mph at one airport or 45 mph at two. Storms we forecast that never came are listed too.
+          Each card shows the last forecast before the storm and, if there was one, the last forecast at least
+          36 hours ahead. Snow is from the NOHRSC National Snowfall Analysis. Ice amounts are not scored.
         </p>
       </div>
       <div id="map" hidden>
@@ -158,44 +196,130 @@
           ecmwf_ifs025: "ECMWF (European)",
           gem_seamless: "GEM (Canadian)",
           icon_seamless: "ICON (German)",
+          NWS: "National Weather Service",
+          blend: "Plain blend (no Grok)",
         },
         U = { snow: "″", temp: "°F", gust: " mph", precip: "″" };
+      const name = (s) => NAMES[s] || s,
+        esc = (s) => String(s ?? "").replace(/[&<>"]/g, (m) => `&#${m.charCodeAt(0)};`);
       let D;
+      function verdict(x, v) {
+        if (!x.vs) return "";
+        const gap = Math.abs(x.vs.diff).toFixed(v == "precip" ? 3 : 1) + U[v],
+          range = `95% range of the gap: ${x.vs.low} to ${x.vs.high}${U[v]} (below zero favors RAIny)`,
+          side = x.vs.diff < 0 ? "ahead" : "behind",
+          text = {
+            better: `<span class="better">RAIny closer by ${gap}</span>`,
+            worse: `<span class="worse">RAIny further off by ${gap}</span>`,
+            unclear: `RAIny ${side}, but could be luck`,
+            early: "Too early to call",
+          }[x.vs.verdict];
+        return `<span title="${range}">${text}</span>`;
+      }
       function show() {
         const v = $("v").value,
-          r = D.results[v]?.[$("l").value];
+          id = $("method").value,
+          info = D.methods.find((m) => m.id == id),
+          r = D.results[id]?.[v]?.[$("l").value],
+          types = Object.entries(D.types[id] || {});
+        $("types").innerHTML =
+          "<b>Rain, snow or ice called correctly</b><br>" +
+          (types.map(([s, t]) => `${name(s)}: ${t.pct}% of ${t.n} wet periods`).join("<br>") ||
+            "No observed precipitation scored yet.");
+        const fell = info?.without_grok
+          ? `<p class="m">${info.without_grok} of ${info.forecasts} forecasts were published as the plain blend because Grok was unavailable. They count here too.</p>`
+          : "";
         if (!r) {
-          $("out").textContent =
-            "Not enough data yet. Scores appear once forecast times have passed.";
+          $("out").innerHTML =
+            "Not enough data yet. Scores appear once forecast times have passed." + fell;
           return;
         }
-        const rows = Object.entries(r).sort((a, b) => a[1].mae - b[1].mae),
+        const rows = Object.entries(r.rows).sort((a, b) => a[1].mae - b[1].mae),
           max = Math.max(...rows.map((x) => x[1].mae)) || 1,
-          d = (v) => v.toFixed($("v").value == "precip" ? 3 : 1);
+          d = (n) => n.toFixed(v == "precip" ? 3 : 1);
         $("out").innerHTML =
-          (rows[0][1].n < 100
-            ? '<p class="m">Small sample so far: treat the ranking with caution.</p>'
-            : "") +
-          `<table><tr><th>Source</th><th>Average miss</th><th style="width:25%"></th><th>Bias</th>${v == "precip" ? "<th>Wet/dry</th>" : ""}<th>Cases</th></tr>` +
+          `<p class="m">${rows[0][1].n} cases over ${r.days} day${r.days == 1 ? "" : "s"} of weather.${r.days < D.min_days ? " Treat the ranking with caution." : ""}</p>` +
+          `<table><tr><th>Source</th><th>Average miss</th><th style="width:15%"></th><th>Bias</th>${v == "precip" ? "<th>Wet/dry</th>" : ""}<th>RAIny vs. this source</th></tr>` +
           rows
             .map(
               ([s, x]) =>
-                `<tr class="${s.startsWith("RAIny") ? "us" : ""}"><td>${NAMES[s] || s}</td><td>${d(x.mae)}${U[v]}</td><td><div class="bar" style="width:${(100 * x.mae) / max}%"></div></td><td>${x.bias > 0 ? "+" : ""}${d(x.bias)}</td>${v == "precip" ? `<td>${x.csi ?? "–"}</td>` : ""}<td>${x.n}</td></tr>`,
+                `<tr class="${s.startsWith("RAIny") ? "us" : ""}"><td>${name(s)}</td><td>${d(x.mae)}${U[v]}</td><td><div class="bar" style="width:${(100 * x.mae) / max}%"></div></td><td>${x.bias > 0 ? "+" : ""}${d(x.bias)}</td>${v == "precip" ? `<td>${x.csi ?? "–"}</td>` : ""}<td>${verdict(x, v)}</td></tr>`,
             )
             .join("") +
-          "</table>";
+          "</table>" +
+          (r.left_out.length
+            ? `<p class="m">Not ranked, because it covers too few of these cases: ${r.left_out.map(name).join(", ")}.</p>`
+            : "") +
+          fell;
       }
+      const LABEL = { snow: "Snow", precip: "Precipitation", gust: "Peak gust" };
+      function card(c) {
+        const day = (t) => et(t, { month: "short", day: "numeric" }),
+          fmt = (v, n) => n.toFixed({ snow: 1, precip: 2, gust: 0 }[v]) + U[v];
+        return (
+          `<section class="g"><h2>${day(c.start)} to ${day(c.end)}</h2>` +
+          Object.entries(c.measures)
+            .map(([v, m]) => {
+              const top = m.forecasts[0].rows.reduce((a, b) => (b[1] > a[1] ? b : a));
+              return (
+                `<h3>${LABEL[v]}: ${m.happened ? "" : "forecast, but did not reach storm level. "}Most was ${fmt(v, top[1])} at ${esc(top[0])}</h3>` +
+                m.forecasts
+                  .map((f) => {
+                    const ahead = Math.round((new Date(c.start) - new Date(f.issued)) / 36e5),
+                      order = Object.entries(f.miss).sort((a, b) => a[1] - b[1]),
+                      shown = Object.keys(NAMES).filter((s) => f.rows.some((r) => s in r[2])),
+                      cols = ["RAIny (published)", ...shown];
+                    return (
+                      `<p style="margin:4px 0">Forecast ${ahead} hours ahead. Average miss: ` +
+                      order
+                        .map(
+                          ([s, x]) =>
+                            `<span${s.startsWith("RAIny") ? ' style="color:#00e5ff"' : ""}>${s.startsWith("RAIny") ? "RAIny" : name(s)} ${x.toFixed(v == "gust" ? 1 : 2)}${U[v]}</span>`,
+                        )
+                        .join(", ") +
+                      `.</p><details><summary class="m">Every place</summary><p>We said: “${esc(f.headline)}”</p><div style="overflow-x:auto"><table><tr><th>Place</th><th>Happened</th>${cols.map((s) => `<th>${s.startsWith("RAIny") ? "RAIny" : name(s)}</th>`).join("")}</tr>` +
+                      [...f.rows]
+                        .sort((a, b) => b[1] - a[1])
+                        .map(
+                          ([p, o, x]) =>
+                            `<tr><td>${esc(p)}</td><td><b>${fmt(v, o)}</b></td>${cols.map((s) => `<td>${x[s] == null ? "–" : fmt(v, x[s])}</td>`).join("")}</tr>`,
+                        )
+                        .join("") +
+                      "</table></div></details>"
+                    );
+                  })
+                  .join("")
+              );
+            })
+            .join("") +
+          "</section>"
+        );
+      }
+      fetch("storms.json", { cache: "no-cache" })
+        .then((r) => (r.ok ? r.json() : []))
+        .catch(() => [])
+        .then((list) => {
+          $("cards").innerHTML = list.length
+            ? list.map(card).join("")
+            : '<p class="g">No storms scored yet.</p>';
+        });
       fetch("verify.json", { cache: "no-cache" })
         .then((r) => r.json())
         .then((j) => {
           D = j;
           $("meta").textContent =
             `Last ${j.days} days, ${j.forecasts} forecasts. Updated ${new Date(j.updated).toLocaleString()}.`;
-          $("types").innerHTML =
-            "<b>Rain, snow or ice called correctly</b><br>" +
-            (Object.entries(j.types)
-              .map(([s, t]) => `${s}: ${t.pct}% of ${t.n} wet periods`)
-              .join("<br>") || "No observed precipitation scored yet.");
+          $("min").textContent = j.min_days;
+          const span = (t) => et(t, { month: "short", day: "numeric" });
+          $("method").innerHTML = j.methods
+            .map(
+              (m) =>
+                `<option value="${m.id}">${esc(m.name)} (${m.forecasts} forecast${m.forecasts == 1 ? "" : "s"}, ${span(m.first)} to ${span(m.last)})</option>`,
+            )
+            .join("");
+          // open on the newest method that has scores
+          const scored = j.methods.find((m) => Object.keys(j.results[m.id] || {}).length);
+          if (scored) $("method").value = scored.id;
           runs();
           show();
         })
@@ -203,7 +327,7 @@
           $("meta").textContent = "No results yet. They appear after the first accuracy run.";
           $("scores").hidden = true;
         });
-      $("v").onchange = $("l").onchange = () => D && show();
+      $("method").onchange = $("v").onchange = $("l").onchange = () => D && show();
       const c = $("c"),
         x = c.getContext("2d"),
         FULL = { snow: 6, temp: 10, gust: 20, precip: 1 },
@@ -321,15 +445,15 @@
           $("info").textContent =
             `Forecast ${p.f}${U[v]}, observed ${p.o}${U[v]}, difference ${p.f > p.o ? "+" : ""}${(p.f - p.o).toFixed(2)}${U[v]}`;
       };
-      function tab(map) {
-        $("map").hidden = !map;
-        $("scores").hidden = map;
-        $("tab-m").setAttribute("aria-pressed", map);
-        $("tab-s").setAttribute("aria-pressed", !map);
+      const TABS = { s: "scores", t: "storms", m: "map" };
+      function tab(k) {
+        for (const [t, id] of Object.entries(TABS)) {
+          $(id).hidden = t != k;
+          $("tab-" + t).setAttribute("aria-pressed", t == k);
+        }
         draw();
       }
-      $("tab-s").onclick = () => tab(false);
-      $("tab-m").onclick = () => tab(true);
+      for (const t in TABS) $("tab-" + t).onclick = () => tab(t);
       $("mv").onchange = $("day").onchange = draw;
       $("run").onchange = days;
     </script>
