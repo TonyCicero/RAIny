@@ -493,7 +493,8 @@
     const P = (lo, la) => [(lo + 83) / 10 * W * view.z + view.x, (42.75 - la) / 6.5 * H * view.z + view.y];
     const LL = (px, py) => [(px - view.x) / view.z / W * 10 - 83, 42.75 - (py - view.y) / view.z / H * 6.5];
 
-    function at(lo, la, f) {
+    // The four grid points around a spot: [index, weight]
+    function around(lo, la) {
       const nx = D.lons.length;
       const ny = D.lats.length;
       const cl = (v, m) => Math.max(0, Math.min(m, v));
@@ -503,15 +504,18 @@
       const j = Math.min(fy | 0, ny - 2);
       const a = fx - i;
       const b = fy - j;
-      const o = {};
+      return [
+        [j * nx + i, (1 - a) * (1 - b)],
+        [j * nx + i + 1, a * (1 - b)],
+        [(j + 1) * nx + i, (1 - a) * b],
+        [(j + 1) * nx + i + 1, a * b]
+      ];
+    }
 
-      for (const [r, s, w] of [
-        [j, i, (1 - a) * (1 - b)],
-        [j, i + 1, a * (1 - b)],
-        [j + 1, i, (1 - a) * b],
-        [j + 1, i + 1, a * b]
-      ]) {
-        const g = D.grid[r * nx + s][f];
+    function at(lo, la, f) {
+      const o = {};
+      for (const [n, w] of around(lo, la)) {
+        const g = D.grid[n][f];
         for (const k in g) {
           o[k] = (o[k] || 0) + g[k] * w;
         }
@@ -520,6 +524,15 @@
     }
 
     const series = p => p.f || D.grid[0].map((_, f) => at(p.lon, p.lat, f));
+
+    // Hour by hour for the first 2 days: [{ temp, gust, sky, snow, ice, rain }], with amounts per hour.
+    // Empty for forecasts made before hourly numbers were kept.
+    function hourly(p) {
+      const parts = p.h ? [[p.h, 1]] : D.grid_hourly ? around(p.lon, p.lat).map(([n, w]) => [D.grid_hourly[n], w]) : [];
+      return (parts[0]?.[0].temp || []).map((_, i) =>
+        Object.fromEntries(['temp', 'gust', 'sky', 'snow', 'ice', 'rain'].map(k =>
+          [k, parts.reduce((sum, [h, w]) => sum + (h[k]?.[i] ?? 0) * w, 0)])));
+    }
 
     const time = f => new Date(Date.parse(D.start) + f * D.step * 36e5);
     const et = (d, o) => d.toLocaleString('en-US', { timeZone: 'America/New_York', ...o });
@@ -764,14 +777,25 @@
       );
       const diff = (f, k) => s[f][k] - (f ? s[f - 1][k] : 0);
 
-      $('hours').innerHTML = s
-        .slice(now, now + 8)
-        .map((g, i) => {
-          const f = now + i;
+      const begin = Date.parse(D.start);
+      const hour = Math.max(0, Math.floor((Date.now() - begin) / 36e5));
+      let next = hourly(p).slice(hour, hour + 24).map((g, i) => ({
+        ...g, when: new Date(begin + (hour + i) * 36e5),
+        // the icon limits are for 3 hours
+        fell: ['snow', 'ice', 'rain'].map(k => g[k] * 3)
+      }));
+      // no hourly numbers, in an older or overdue forecast: use the 3-hour steps
+      if (!next.length) {
+        next = s.slice(now, now + 8).map((g, i) => ({
+          ...g, when: time(now + i), fell: ['snow', 'ice', 'rain'].map(k => diff(now + i, k))
+        }));
+      }
+      $('hours').innerHTML = next
+        .map(g => {
           return `
             <div>
-              ${et(time(f), { hour: 'numeric' })}<br>
-              ${icon(diff(f, 'snow'), diff(f, 'ice'), diff(f, 'rain'), g.sky)}<br>
+              ${et(g.when, { hour: 'numeric' })}<br>
+              ${icon(...g.fell, g.sky)}<br>
               <b>${R(g.temp)}°</b><br>
               <span class="m">${R(g.gust)} mph</span>
             </div>

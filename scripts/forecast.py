@@ -42,6 +42,7 @@ STATIONS = ["KDCA", "KPHL", "KRIC", "KPIT", "KROA", "KACY"]
 UA = {"User-Agent": os.getenv("CONTACT") or "RAIny-forecast (set CONTACT)"}
 STEP = 3
 SPAN = 168  # every run covers the full 7 days
+HOURLY = 48  # also kept hour by hour, so the next 24 hours stay covered until the following run
 # Grok forecasts 12 h periods for the first 3 days, then 24 h periods
 PERIODS = [(h, h + 12) for h in range(0, 72, 12)] + [(h, h + 24) for h in range(72, SPAN, 24)]
 # What Grok forecasts for each period, with the physical limits we accept
@@ -150,9 +151,10 @@ def wind_uv(speed, direction):
     """
     return -speed * math.sin(math.radians(direction)), -speed * math.cos(math.radians(direction))
 
-def process(raw, models, hours, nws=None):
+def process(raw, models, hours, nws=None, step=STEP):
     """
     Blend NWS numbers with raw models hour by hour, then apply our own precipitation typing.
+    Returns one frame per step, with running totals for snow, ice and rain.
     """
     h, frames, nws = raw["hourly"], [], nws or {}
     total = {"snow": 0.0, "ice": 0.0, "rain": 0.0, "liq": 0.0}  # liq: all precip as water
@@ -164,9 +166,9 @@ def process(raw, models, hours, nws=None):
         """
         return m if n is None else n if m is None else NWS_WEIGHT * n + (1 - NWS_WEIGHT) * m
 
-    for start in range(0, hours, STEP):
+    for start in range(0, hours, step):
         gust, temps, skies, winds = 0.0, [], [], []
-        for i in range(start, min(start + STEP, len(h["time"]))):
+        for i in range(start, min(start + step, len(h["time"]))):
             hour = h["time"][i]
             col = {x: [v for m in models if (v := (h.get(f"{x}_{m}") or [None] * hours)[i]) is not None]
                    for x in VARS}
@@ -196,9 +198,9 @@ def process(raw, models, hours, nws=None):
             if u is not None:
                 winds.append((u, v))
             gust = max(gust, g or 0)
-        frames.append({**{k: round(x, 2) for k, x in total.items()}, "gust": round(gust),
+        frames.append({**{k: round(x, 2) for k, x in total.items()}, "gust": gust,
                        # temp is the average of the step; hi and lo are its warmest and coldest hour
-                       "temp": round(mean(temps) or 0), "hi": round(max(temps, default=0)), "lo": round(min(temps, default=0)),
+                       "temp": mean(temps) or 0, "hi": max(temps, default=0), "lo": min(temps, default=0),
                        "sky": round(mean(skies) or 0),
                        "u": round(mean([a for a, _ in winds]) or 0, 1),
                        "v": round(mean([b for _, b in winds]) or 0, 1)})
@@ -249,14 +251,16 @@ def snow_ratio(t):
     """
     return min(14, max(7, 7 - (t - .5) * .82))
 
-def period_values(frames):
+def period_values(frames, step=STEP):
     """
-    Snow, ice and rain amounts, peak gust, high and low in each of the PERIODS.
+    Snow, ice and rain amounts, peak gust, high and low in each of the PERIODS the frames cover.
     """
     out = []
     for a, b in PERIODS:
-        part = frames[a // STEP:b // STEP]
-        before = frames[a // STEP - 1] if a else {}
+        if b > len(frames) * step:
+            break
+        part = frames[a // step:b // step]
+        before = frames[a // step - 1] if a else {}
         out.append({**{k: round(part[-1][k] - before.get(k, 0), 2) for k in TRACE},
                     "gust": max(f["gust"] for f in part), "high": max(f["hi"] for f in part), "low": min(f["lo"] for f in part)})
     return out
@@ -278,7 +282,7 @@ def guidance(raw, nws):
             temp = known("t", "temperature_2m")
             wet = temp and known("rh", "relative_humidity_2m") and known("p", "precipitation")
             ok = {"snow": wet, "ice": wet, "rain": wet, "gust": known("g", "wind_gusts_10m"), "high": temp, "low": temp}
-            rows.append([row[k] if ok[k] else None for k in LIMITS])
+            rows.append([None if not ok[k] else row[k] if k in TRACE else round(row[k]) for k in LIMITS])
         if any(v is not None for row in rows for v in row):
             out[source] = rows
     return out
@@ -387,14 +391,14 @@ def grok_forecast(start, sources, obs, active):
                 raise
             print("Grok forecast failed, trying once more:", repr(e))
 
-def reshape(frames, targets):
+def reshape(frames, targets, step=STEP):
     """
     Rebuild one point's frames so every period matches its target values. The model blend only decides
     how each amount is spread over the hours within the period.
     """
     out, total = [], dict.fromkeys(["snow", "ice", "rain", "liq"], 0.0)
-    for (a, b), base, want in zip(PERIODS, period_values(frames), targets):
-        ids = range(a // STEP, b // STEP)
+    for (a, b), base, want in zip(PERIODS, period_values(frames, step), targets):
+        ids = range(a // step, b // step)
         steps = {k: [max(0, frames[i][k] - (frames[i - 1][k] if i else 0)) for i in ids] for k in total}
         share = {}
         for k in TRACE:
@@ -405,8 +409,8 @@ def reshape(frames, targets):
             f = dict(frames[i])
             for k in ("temp", "hi", "lo"):
                 place = (frames[i][k] - base["low"]) / spread if spread else .5
-                f[k] = round(want["low"] + place * (want["high"] - want["low"]))
-            f["gust"] = round(f["gust"] * want["gust"] / base["gust"] if base["gust"] else want["gust"])
+                f[k] = want["low"] + place * (want["high"] - want["low"])
+            f["gust"] = f["gust"] * want["gust"] / base["gust"] if base["gust"] else want["gust"]
             fell = {k: want[k] * share[k][n] for k in TRACE}
             for k in TRACE:
                 total[k] += fell[k]
@@ -414,9 +418,9 @@ def reshape(frames, targets):
             out.append(f | {k: round(v, 2) for k, v in total.items()})
     return out
 
-def draw_maps(points, blend, forecast):
+def draw_maps(points, blend, hourly, forecast):
     """
-    Turn Grok's numbers into frames for every point. At its anchor places the result is Grok's forecast;
+    Turn Grok's numbers into frames, and hourly frames for the first days, for every point. At its anchor places the result is Grok's forecast;
     in between, Grok's departure from the blend is interpolated, which keeps terrain and coastal detail.
     """
     base = [period_values(f) for f in blend]
@@ -425,8 +429,8 @@ def draw_maps(points, blend, forecast):
     for n in range(len(PERIODS)):
         change.append([(*ANCHORS[name], {k: rows[n][k] - base[where[ANCHORS[name]]][n][k] for k in LIMITS})
                        for name, rows in forecast.items() if rows[n]])
-    out = []
-    for (la, lo), frames, values in zip(points, blend, base):
+    out, out_hourly = [], []
+    for (la, lo), frames, hours, values in zip(points, blend, hourly, base):
         targets = []
         for anchors, row in zip(change, values):
             # inverse distance cubed: the nearest anchors dominate, and an anchor gets exactly its own value
@@ -439,6 +443,28 @@ def draw_maps(points, blend, forecast):
             want["low"], want["high"] = sorted((want["low"], want["high"]))
             targets.append(want)
         out.append(reshape(frames, targets))
+        out_hourly.append(reshape(hours, targets, 1))
+    return out, out_hourly
+
+def rounded(frames):
+    """
+    Whole degrees and mph for publishing. Rounding any earlier would be magnified when a period is stretched to fit
+    Grok's high and low.
+    """
+    return [{**f, **{k: round(f[k]) for k in ("gust", "temp", "hi", "lo")}} for f in frames]
+
+def by_hour(frames):
+    """
+    Hourly frames as short lists for the home page: temperature, gust and sky at each hour, and what falls in the
+    hour after it. Amounts that are zero throughout are left out.
+    """
+    hours = range(len(frames) - 1)
+    out = {k: [frames[i][k] for i in hours] for k in ("temp", "gust", "sky")}
+    for k in TRACE:
+        # totals stamped 13:00 include what fell between 12:00 and 13:00
+        fell = [round(frames[i + 1][k] - frames[i][k], 2) for i in hours]
+        if any(fell):
+            out[k] = fell
     return out
 
 def city_values(frames):
@@ -464,6 +490,7 @@ def main():
             nws = list(pool.map(nws_series, points))
     print(f"NWS data at {sum(map(bool, nws))} of {len(nws)} points (the rest use models only)")
     frames = [process(r, MENU, SPAN, n) for r, n in zip(raw, nws)]
+    hourly = [process(r, MENU, HOURLY, n, 1) for r, n in zip(raw, nws)]
     start = raw[0]["hourly"]["time"][0]
     first = len(grid_pts)
     blend, forecaster = frames[first:], "blend"
@@ -473,10 +500,12 @@ def main():
         try:
             sources = [guidance(r, n) for r, n in zip(raw[first:], nws[first:])]
             reply, forecast = grok_forecast(start, sources, observations(), alerts())
-            frames, note, forecaster = draw_maps(points, frames, forecast), reply, "grok"
+            frames, hourly = draw_maps(points, frames, hourly, forecast)
+            note, forecaster = reply, "grok"
             print("model review:", note.get("model_review"))
         except Exception as e:
             print("Grok forecast failed, publishing the model blend:", repr(e))
+    frames, hourly, blend = ([rounded(f) for f in group] for group in (frames, hourly, blend))
     for f in (f for point in frames for f in point):
         del f["liq"]  # only needed while forecasting
     data = {"issued": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
@@ -487,8 +516,12 @@ def main():
             "cities": [{"name": n, "lat": CITIES[n][0], "lon": CITIES[n][1], **city_values(f), "f": f}
                        for n, f in zip(CITIES, frames[first:])],
             **{k: note.get(k, "") for k in ("headline", "discussion", "confidence", "model_review")}}
-    text = json.dumps(data, separators=(",", ":"))
-    (SITE / "data.json").write_text(text)
+    text = json.dumps(data, separators=(",", ":"))  # the archive is for scoring, which does not use the hourly lists
+    hours = [by_hour(f) for f in hourly]
+    data["grid_hourly"] = hours[:first]
+    for city, h in zip(data["cities"], hours[first:]):
+        city["h"] = h
+    (SITE / "data.json").write_text(json.dumps(data, separators=(",", ":")))
     if not is_mock:
         stamp = data["issued"][:13]
         (SITE / "archive" / f"{stamp}.json").write_text(text)
