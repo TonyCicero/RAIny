@@ -783,7 +783,8 @@
       for (let f = now; f < s.length; f++) {
         const d = et(time(f), { weekday: 'short', day: 'numeric' });
         const o = (days[d] ||= { t: [], g: 0, sky: [], snow: 0, ice: 0, rain: 0 });
-        o.t.push(s[f].temp);
+        // the warmest and coldest hour; forecasts from before those were kept only have the 3-hour average
+        o.t.push(s[f].hi ?? s[f].temp, s[f].lo ?? s[f].temp);
         o.sky.push(s[f].sky);
         o.g = Math.max(o.g, s[f].gust);
         for (const k of ['snow', 'ice', 'rain']) {

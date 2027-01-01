@@ -197,7 +197,9 @@ def process(raw, models, hours, nws=None):
                 winds.append((u, v))
             gust = max(gust, g or 0)
         frames.append({**{k: round(x, 2) for k, x in total.items()}, "gust": round(gust),
-                       "temp": round(mean(temps) or 0), "sky": round(mean(skies) or 0),
+                       # temp is the average of the step; hi and lo are its warmest and coldest hour
+                       "temp": round(mean(temps) or 0), "hi": round(max(temps, default=0)), "lo": round(min(temps, default=0)),
+                       "sky": round(mean(skies) or 0),
                        "u": round(mean([a for a, _ in winds]) or 0, 1),
                        "v": round(mean([b for _, b in winds]) or 0, 1)})
     return frames
@@ -255,9 +257,8 @@ def period_values(frames):
     for a, b in PERIODS:
         part = frames[a // STEP:b // STEP]
         before = frames[a // STEP - 1] if a else {}
-        temps = [f["temp"] for f in part]
         out.append({**{k: round(part[-1][k] - before.get(k, 0), 2) for k in TRACE},
-                    "gust": max(f["gust"] for f in part), "high": max(temps), "low": min(temps)})
+                    "gust": max(f["gust"] for f in part), "high": max(f["hi"] for f in part), "low": min(f["lo"] for f in part)})
     return out
 
 def guidance(raw, nws):
@@ -368,7 +369,7 @@ def grok_forecast(start, sources, obs, active):
         "consecutive periods physically consistent, and stay near the consensus when you have no reason to leave it.\n"
         f"Each row is [{', '.join(LIMITS)}] for one period: snow, ice and rain are inches falling in that period only "
         "(rain excludes the water in snow and ice), gust is the peak in mph, high and low are the warmest and "
-        "coldest 3-hour average temperature in F. null means the source has no data, not zero.\n"
+        "coldest hourly temperature in F. null means the source has no data, not zero.\n"
         'Reply with JSON only: {"model_review": str under 120 words on how the models differ and which you '
         'trusted, "forecast": {place: [one row per period, in order]}, "headline": str, '
         '"discussion": str under 120 words for the public describing your forecast, '
@@ -402,8 +403,9 @@ def reshape(frames, targets):
         spread = base["high"] - base["low"]
         for n, i in enumerate(ids):
             f = dict(frames[i])
-            place = (f["temp"] - base["low"]) / spread if spread else .5
-            f["temp"] = round(want["low"] + place * (want["high"] - want["low"]))
+            for k in ("temp", "hi", "lo"):
+                place = (frames[i][k] - base["low"]) / spread if spread else .5
+                f[k] = round(want["low"] + place * (want["high"] - want["low"]))
             f["gust"] = round(f["gust"] * want["gust"] / base["gust"] if base["gust"] else want["gust"])
             fell = {k: want[k] * share[k][n] for k in TRACE}
             for k in TRACE:
@@ -445,7 +447,7 @@ def city_values(frames):
     """
     last = frames[-1]
     return {"snow": round(last["snow"], 1), "ice": round(last["ice"], 2), "rain": round(last["rain"], 1),
-            "gust": round(max(f["gust"] for f in frames)), "temp": min(f["temp"] for f in frames)}
+            "gust": round(max(f["gust"] for f in frames)), "temp": min(f["lo"] for f in frames)}
 
 def main():
     """
@@ -475,6 +477,8 @@ def main():
             print("model review:", note.get("model_review"))
         except Exception as e:
             print("Grok forecast failed, publishing the model blend:", repr(e))
+    for f in (f for point in frames for f in point):
+        del f["liq"]  # only needed while forecasting
     data = {"issued": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
             "start": start + "Z", "step": STEP, "lats": LATS, "lons": LONS,
             "method": METHOD, "forecaster": forecaster,  # forecaster is "blend" when Grok was unavailable
