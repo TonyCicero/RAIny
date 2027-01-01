@@ -88,6 +88,23 @@
       margin-top: 12px;
     }
 
+    #brief {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      gap: 2px;
+      color: inherit;
+      text-decoration: none;
+    }
+
+    #brief[hidden] {
+      display: none;
+    }
+
+    #outlook:focus {
+      outline: none;
+    }
+
     #places {
       flex: 1 1 280px;
     }
@@ -179,6 +196,29 @@
       cursor: crosshair;
     }
 
+    #zoom {
+      position: absolute;
+      top: 8px;
+      right: 8px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    #zoom button {
+      width: 40px;
+      height: 40px;
+      padding: 0;
+      font-size: 20px;
+      line-height: 1;
+      background: rgba(18, 24, 38, .85);
+    }
+
+    #zoom button:disabled {
+      opacity: .4;
+      cursor: default;
+    }
+
     #pop {
       position: absolute;
       width: 210px;
@@ -245,17 +285,20 @@
         <h2>Now</h2>
         <div id="now">Loading…</div>
       </section>
-      <section class="g">
-        <h2>Our forecast</h2>
-        <b id="hl"></b>
-        <p id="disc"></p>
-        <p id="meta" class="n m"></p>
-      </section>
+      <a id="brief" class="g" href="#outlook" hidden>
+        <b id="short"></b>
+        <span class="m"><span id="sure"></span>&nbsp;›</span>
+      </a>
     </div>
 
     <section class="g">
       <h2>Next 24 hours</h2>
       <div id="hours" class="strip n"></div>
+    </section>
+
+    <section class="g">
+      <h2>7 days</h2>
+      <div id="days" class="n"></div>
     </section>
 
     <section class="g">
@@ -269,14 +312,22 @@
       </div>
       <div id="wrap">
         <canvas id="c" role="img" aria-label="Forecast map. Click for details."></canvas>
+        <div id="zoom">
+          <button id="in" aria-label="Zoom in">+</button>
+          <button id="out" aria-label="Zoom out" disabled>−</button>
+          <button id="all" aria-label="Show the whole map" hidden>⤢</button>
+        </div>
         <div id="pop" class="g" hidden></div>
       </div>
       <div id="key" class="n" style="margin-top: 12px"></div>
     </section>
 
-    <section class="g">
-      <h2>7 days</h2>
-      <div id="days" class="n"></div>
+    <section id="outlook" class="g" tabindex="-1">
+      <h2>Mid-Atlantic outlook</h2>
+      <b id="hl"></b>
+      <p id="disc"></p>
+      <p id="meta" class="n m"></p>
+      <a href="accuracy.html">How accurate have we been?</a>
     </section>
 
     <p class="m">
@@ -434,8 +485,13 @@
     c.width = W;
     c.height = H;
 
-    const P = (lo, la) => [(lo + 83) / 10 * W, (42.75 - la) / 6.5 * H];
-    const LL = (px, py) => [px / W * 10 - 83, 42.75 - py / H * 6.5];
+    // The visible part of the map: z is the zoom, x and y shift it in canvas pixels
+    const ZMAX = 8;
+    let view = { z: 1, x: 0, y: 0 };
+    let shot = view; // the view the shading was last drawn for
+
+    const P = (lo, la) => [(lo + 83) / 10 * W * view.z + view.x, (42.75 - la) / 6.5 * H * view.z + view.y];
+    const LL = (px, py) => [(px - view.x) / view.z / W * 10 - 83, 42.75 - (py - view.y) / view.z / H * 6.5];
 
     function at(lo, la, f) {
       const nx = D.lons.length;
@@ -493,7 +549,8 @@
       return `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${p}</svg>`;
     }
 
-    function draw() {
+    // quick: reuse the last shading, moved and stretched, while fingers or the mouse are moving the map
+    function draw(quick) {
       const f = +$('t').value;
       const k = W / (c.clientWidth || 360);
 
@@ -508,22 +565,26 @@
       x.fillStyle = '#121826';
       x.fill(path);
 
-      const s = sh.getContext('2d');
-      s.clearRect(0, 0, 200, 168);
-      for (let j = 0; j < 168; j++) {
-        for (let i = 0; i < 200; i++) {
-          const col = colour(val((ll => n => at(...ll, n))(LL((i + .5) * 5, (j + .5) * H / 168)), f));
-          if (col) {
-            s.fillStyle = col;
-            s.fillRect(i, j, 1, 1);
+      if (!quick) {
+        const s = sh.getContext('2d');
+        s.clearRect(0, 0, 200, 168);
+        for (let j = 0; j < 168; j++) {
+          for (let i = 0; i < 200; i++) {
+            const col = colour(val((ll => n => at(...ll, n))(LL((i + .5) * 5, (j + .5) * H / 168)), f));
+            if (col) {
+              s.fillStyle = col;
+              s.fillRect(i, j, 1, 1);
+            }
           }
         }
+        shot = view;
       }
 
       x.save();
       x.clip(path);
       x.globalAlpha = .6;
-      x.drawImage(sh, 0, 0, W, H);
+      const grow = view.z / shot.z;
+      x.drawImage(sh, view.x - shot.x * grow, view.y - shot.y * grow, W * grow, H * grow);
       x.restore();
 
       x.strokeStyle = '#2A364F';
@@ -675,8 +736,8 @@
         <button id="full" style="margin-top: 8px">Full forecast</button>
       `;
 
-      el.hidden = false;
       const [a, b] = P(pin.lon, pin.lat);
+      el.hidden = a < 0 || a > W || b < 0 || b > H; // moved out of view
       const cw = c.clientWidth;
       const ch = c.clientHeight;
       const px = a / W * cw;
@@ -758,6 +819,45 @@
         )
         .join('');
     }
+
+    // Is a storm due in the next 48 hours anywhere we forecast? Same limits as the storm report cards
+    // on the accuracy page (see impactful in scripts/verify.py), plus ice.
+    function stormy() {
+      const size = D.cities[0].f.length;
+      const now = Math.max(0, Math.floor((Date.now() - Date.parse(D.start)) / (D.step * 36e5)));
+      const end = Math.min(size, now + 48 / D.step);
+      if (now >= end) return false; // this forecast is over
+      const falls = k => D.cities.map(t => t.f[end - 1][k] - (now ? t.f[now - 1][k] : 0));
+      const gusts = D.cities.map(t => Math.max(...t.f.slice(now, end).map(g => g.gust)));
+      const places = (list, least) => list.filter(v => v >= least).length;
+      return places(falls('snow'), 3) > 0 || places(falls('snow'), 1) > 2 || places(falls('ice'), .1) > 0 ||
+        places(falls('rain'), 1) > 1 || places(gusts, 50) > 0 || places(gusts, 45) > 1;
+    }
+
+    // Quiet weather: a short summary up top, with the full outlook at the end of the page.
+    // Storm ahead: the full outlook takes the summary's place.
+    function outlook() {
+      const storm = stormy();
+      const sure = D.confidence ? D.confidence[0].toUpperCase() + D.confidence.slice(1) + ' confidence' : '';
+      $('short').textContent = D.headline;
+      $('sure').textContent = ['Mid-Atlantic', sure].filter(Boolean).join(' · ');
+      $('brief').hidden = storm;
+      if (storm) $('brief').after($('outlook'));
+      $('hl').textContent = D.headline;
+      $('disc').textContent = D.discussion;
+      $('meta').textContent = [`Issued ${et(new Date(D.issued), {
+        weekday: 'short',
+        hour: 'numeric',
+        minute: '2-digit'
+      })} ET`, sure].filter(Boolean).join(' · ');
+    }
+
+    $('brief').onclick = e => {
+      e.preventDefault();
+      const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      $('outlook').focus({ preventScroll: true });
+      $('outlook').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'center' });
+    };
 
     const api = u =>
       fetch(u).then(r => {
@@ -849,8 +949,89 @@
       return v;
     }
 
-    c.onclick = e => {
+    // ---- Zoom and pan ----
+
+    let settle = null; // timer for the sharp redraw once the movement stops
+    let frame = null;  // the next quick redraw
+
+    function look(z, px, py, qx = px, qy = py) {
+      // zoom to z, moving the spot at canvas point p to point q
+      z = Math.max(1, Math.min(ZMAX, z));
+      const keep = (v, size) => Math.min(0, Math.max(size * (1 - z), v));
+      view = {
+        z,
+        x: keep(qx - (px - view.x) / view.z * z, W),
+        y: keep(qy - (py - view.y) / view.z * z, H)
+      };
+      $('in').disabled = z >= ZMAX;
+      $('out').disabled = z <= 1;
+      $('all').hidden = z <= 1;
+      // one finger scrolls the page until the map is zoomed in, then it moves the map
+      c.style.touchAction = z > 1 ? 'none' : 'pan-y';
+      c.style.cursor = z > 1 ? 'grab' : '';
       if (!D) return;
+      frame ??= requestAnimationFrame(() => {
+        frame = null;
+        if (settle) draw(true);
+      });
+      clearTimeout(settle);
+      settle = setTimeout(() => {
+        settle = null;
+        draw();
+      }, 120);
+    }
+
+    const spot = e => {
+      const r = c.getBoundingClientRect();
+      return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * W / r.width];
+    };
+    const middle = pts => [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+    const spread = pts => pts.length > 1 ? Math.hypot(pts[0][0] - pts[1][0], pts[0][1] - pts[1][1]) : 0;
+
+    const fingers = new Map();
+    let moved = 0; // how far this press has travelled, to tell a drag from a tap
+
+    c.style.touchAction = 'pan-y';
+    c.addEventListener('pointerdown', e => {
+      if (e.pointerType == 'mouse' && e.button) return;
+      if (!fingers.size) moved = 0;
+      fingers.set(e.pointerId, spot(e));
+      c.setPointerCapture(e.pointerId);
+    });
+    c.addEventListener('pointermove', e => {
+      if (!fingers.has(e.pointerId)) return;
+      const before = [...fingers.values()].slice(0, 2);
+      const last = fingers.get(e.pointerId);
+      const next = spot(e);
+      fingers.set(e.pointerId, next);
+      const after = [...fingers.values()].slice(0, 2);
+      moved += Math.hypot(next[0] - last[0], next[1] - last[1]) * c.clientWidth / W;
+      if (after.length > 1) moved = Infinity; // a pinch is never a tap
+      if (moved < 6 || (after.length < 2 && view.z == 1)) return;
+      const scale = after.length > 1 && spread(before) ? spread(after) / spread(before) : 1;
+      look(view.z * scale, ...middle(before), ...middle(after));
+    });
+    for (const type of ['pointerup', 'pointercancel']) {
+      c.addEventListener(type, e => fingers.delete(e.pointerId));
+    }
+    // a pinch must not scroll the page
+    c.addEventListener('touchmove', e => {
+      if (e.touches.length > 1 && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    // trackpad pinches arrive as Ctrl + scroll; plain scrolling still moves the page
+    c.addEventListener('wheel', e => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      e.preventDefault();
+      const step = e.deltaMode ? e.deltaY * 30 : e.deltaY;
+      look(view.z * Math.exp(-Math.max(-60, Math.min(60, step)) / 150), ...spot(e));
+    }, { passive: false });
+
+    $('in').onclick = () => look(view.z * 1.6, W / 2, H / 2);
+    $('out').onclick = () => look(view.z / 1.6, W / 2, H / 2);
+    $('all').onclick = () => look(1, 0, 0);
+
+    c.onclick = e => {
+      if (!D || moved >= 6) return;
       const r = c.getBoundingClientRect();
       const k = W / r.width;
       const px = (e.clientX - r.left) * k;
@@ -894,13 +1075,7 @@
         $('t').max = $('t').value = d.plan.hours / d.step - 1;
         layer = d.plan.maps[0];
 
-        $('hl').textContent = d.headline;
-        $('disc').textContent = d.discussion;
-        $('meta').textContent = `Issued ${et(new Date(d.issued), {
-          weekday: 'short',
-          hour: 'numeric',
-          minute: '2-digit'
-        })} ET · confidence ${d.confidence}`;
+        outlook();
 
         tabs();
         draw();
@@ -909,7 +1084,8 @@
       })
       .catch(e => {
         console.error(e);
-        $('hl').textContent = 'No forecast available yet.';
+        $('hl').textContent = $('short').textContent = 'No forecast available yet.';
+        $('brief').hidden = false;
       });
 
     App.placeBar($('places'));
