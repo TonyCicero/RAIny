@@ -1,0 +1,13 @@
+{
+  "appId": "com.tcicerodev.rainy",
+  "appName": "RAIny",
+  "webDir": "www",
+  "backgroundColor": "#0A0E17",
+  "plugins": {
+    "SystemBars": {
+      "insetsHandling": "native",
+      "initialViewportFitValueHint": "cover",
+      "style": "DARK"
+    }
+  }
+}

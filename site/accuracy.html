@@ -296,7 +296,7 @@
           "</section>"
         );
       }
-      fetch("storms.json", { cache: "no-cache" })
+      fetch(App.data("storms.json"), { cache: "no-cache" })
         .then((r) => (r.ok ? r.json() : []))
         .catch(() => [])
         .then((list) => {
@@ -304,7 +304,7 @@
             ? list.map(card).join("")
             : '<p class="g">No storms scored yet.</p>';
         });
-      fetch("verify.json", { cache: "no-cache" })
+      fetch(App.data("verify.json"), { cache: "no-cache" })
         .then((r) => r.json())
         .then((j) => {
           D = j;

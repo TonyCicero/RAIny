@@ -884,7 +884,7 @@
     }
 
     Promise.all(
-      ['data.json', 'states.json'].map(u =>
+      [App.data('data.json'), 'states.json'].map(u =>
         fetch(u, { cache: 'no-cache' }).then(r => r.json())
       )
     )

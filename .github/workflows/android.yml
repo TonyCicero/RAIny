@@ -1,0 +1,68 @@
+# Builds the Android app from mobile/ and site/. Download the APK from the run's Artifacts section.
+#
+# Without signing secrets this makes a debug APK for testing. To make a signed release APK, add these
+# repository secrets (see mobile/README.md): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
+# ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
+name: android
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/android.yml"
+      - "mobile/**"
+      - "site/*.html"
+      - "site/shared.*"
+      - "site/states.json"
+permissions:
+  contents: read
+concurrency:
+  group: android
+  cancel-in-progress: true
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      VERSION_CODE: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - run: npm ci
+      - run: npm run sync
+      - name: Build APK
+        working-directory: mobile/android
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/rainy.jks"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
+            type=release
+          else
+            echo "::notice::No signing secrets, so this is a debug APK. Uninstall the previous one before installing it."
+            type=debug
+          fi
+          ./gradlew --no-daemon "assemble${type^}"
+          cp "app/build/outputs/apk/$type/app-$type.apk" "$RUNNER_TEMP/rainy-1.0.$VERSION_CODE-$type.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rainy-apk
+          path: ${{ runner.temp }}/rainy-*.apk
+          if-no-files-found: error
