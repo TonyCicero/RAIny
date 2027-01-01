@@ -1,5 +1,6 @@
 """
-Build site/data.json from NWS and raw model data, then let Grok review it.
+Build site/data.json. Grok acts as the forecaster: it reviews the NWS and raw model data, then issues its
+own numbers for every anchor place and period, and the maps are drawn from those numbers.
 """
 import json, math, os, re, sys, time, random, datetime as dt
 from pathlib import Path
@@ -16,7 +17,6 @@ except ImportError:
 SITE = Path(__file__).resolve().parent.parent / "site"
 MENU = ["gfs_seamless", "ecmwf_ifs025", "gem_seamless", "icon_seamless"]
 PRODUCTS = ["precip", "gust", "temp"]  # precip = snow, ice and rain together
-DEFAULT = {"maps": ["precip", "gust", "temp"], "models": MENU[:3], "hours": 48, "reason": "Default plan."}
 VARS = ["temperature_2m", "relative_humidity_2m", "precipitation", "wind_gusts_10m",
         "wind_speed_10m", "wind_direction_10m", "temperature_850hPa", "cloud_cover"]
 LATS = [36.5 + .5 * i for i in range(13)]
@@ -24,17 +24,25 @@ LONS = [-82.75 + .5 * i for i in range(20)]
 CITIES = {"Washington": (38.9, -77.04), "Philadelphia": (39.95, -75.16), "Richmond": (37.54, -77.44),
           "Pittsburgh": (40.44, -79.99), "Roanoke": (37.27, -79.94), "Atlantic City": (39.37, -74.45),
           "Norfolk": (36.85, -76.29), "Scranton": (41.41, -75.66), "Davis WV": (39.13, -79.47)}
-SCAN = dict(CITIES)  # the planning sample stays small
 CITIES.update({"Baltimore": (39.29, -76.61), "Harrisburg": (40.27, -76.88), "Allentown": (40.60, -75.49),
     "State College": (40.79, -77.86), "Erie": (42.13, -80.09), "New York": (40.71, -74.01),
     "Trenton": (40.22, -74.76), "Dover": (39.16, -75.52), "Ocean City": (38.34, -75.08),
     "Hagerstown": (39.64, -77.72), "Winchester": (39.18, -78.16), "Charlottesville": (38.03, -78.48),
     "Lynchburg": (37.41, -79.14), "Charleston WV": (38.35, -81.63), "Morgantown": (39.63, -79.96),
     "Bristol": (36.60, -82.19)})
+# Extra places Grok forecasts so the maps have no large gaps between cities; not shown on the site
+ANCHORS = CITIES | {"Beckley WV": (37.78, -81.19), "Parkersburg WV": (39.27, -81.56), "Youngstown OH": (41.10, -80.65),
+    "Bradford PA": (41.96, -78.64), "Williamsport PA": (41.24, -77.00), "Binghamton NY": (42.10, -75.91),
+    "Poughkeepsie NY": (41.70, -73.92), "Danville VA": (36.59, -79.40), "Emporia VA": (36.69, -77.54)}
 STATIONS = ["KDCA", "KPHL", "KRIC", "KPIT", "KROA", "KACY"]
 UA = {"User-Agent": os.getenv("CONTACT") or "RAIny-forecast (set CONTACT)"}
 STEP = 3
-SPAN = 168  # the app shows 7 days; Grok picks how much of it the map covers, enough for the whole storm
+SPAN = 168  # every run covers the full 7 days
+# Grok forecasts 12 h periods for the first 3 days, then 24 h periods
+PERIODS = [(h, h + 12) for h in range(0, 72, 12)] + [(h, h + 24) for h in range(72, SPAN, 24)]
+# What Grok forecasts for each period, with the physical limits we accept
+LIMITS = {"snow": (0, 40), "ice": (0, 3), "rain": (0, 12), "gust": (0, 130), "high": (-40, 115), "low": (-40, 115)}
+TRACE = {"snow": .05, "ice": .005, "rain": .005}  # smaller period amounts count as dry
 NWS_WEIGHT = 0.6
 
 def get(url, wait=65, timeout=60, **kw):
@@ -96,8 +104,7 @@ def snow_inches(t, rh, mm):
     tw = (t * math.atan(.151977 * (rh + 8.313659) ** .5) + math.atan(t + rh) - math.atan(rh - 1.676331)
           + .00391838 * rh ** 1.5 * math.atan(.023101 * rh) - 4.686035)
     frac = min(1, max(0, (1.3 - tw) / 1.6))
-    ratio = min(14, max(7, 7 - (t - .5) * .82))
-    return mm / 25.4 * frac * ratio
+    return mm / 25.4 * frac * snow_ratio(t)
 
 def nws_series(point):
     """
@@ -178,8 +185,7 @@ def process(raw, models, hours, nws=None):
                 total["liq"] += liquid / 25.4
                 total["ice"] += ice
                 # whatever did not fall as snow or ice is rain, including the rain half of a mix
-                ratio = min(14, max(7, 7 - (t - .5) * .82))
-                total["rain"] += 0 if ice else max(0, liquid / 25.4 - snow / ratio)
+                total["rain"] += 0 if ice else max(0, liquid / 25.4 - snow / snow_ratio(t))
             if sky is not None:
                 skies.append(sky)
             if u is not None:
@@ -228,100 +234,160 @@ def alerts():
         print("alerts failed", e)
         return []
 
-def storm_hours(frames_by_city):
+def snow_ratio(t):
     """
-    Hours from now until the storm ends at the last affected city. 0 if none starts within 72 h.
-    A lull of up to 9 hours still counts as the same storm.
+    Inches of snow per inch of water at a temperature in C.
     """
-    def active(i):
-        for f in frames_by_city:
-            d = {k: f[i][k] - (f[i - 1][k] if i else 0) for k in ("snow", "ice", "rain")}
-            if d["snow"] >= .1 or d["ice"] >= .01 or d["rain"] >= .05 or f[i]["gust"] >= 40:
-                return True
-        return False
+    return min(14, max(7, 7 - (t - .5) * .82))
 
-    end = None
-    for i in range(len(frames_by_city[0])):
-        if end is None and i * STEP >= 72:
-            break
-        if end is not None and i - end > 9 // STEP + 1:
-            break
-        if active(i):
-            end = i
-    return 0 if end is None else (end + 1) * STEP
-
-def timeline(frames_by_city):
+def period_values(frames):
     """
-    The heaviest amounts at any sample city in each 6 h block, so Grok can see when the storm starts and ends.
+    Snow, ice and rain amounts, peak gust, high and low in each of the PERIODS.
     """
-    out, size = [], 6 // STEP
-    for start in range(0, len(frames_by_city[0]), size):
-        row = {"hours": f"{start * STEP}-{(start + size) * STEP}"}
-        for k in ("snow", "ice", "rain"):
-            row[k] = round(max(f[min(start + size, len(f)) - 1][k] - (f[start - 1][k] if start else 0)
-                               for f in frames_by_city), 2)
-        row["gust"] = max(x["gust"] for f in frames_by_city for x in f[start:start + size])
-        out.append(row)
+    out = []
+    for a, b in PERIODS:
+        part = frames[a // STEP:b // STEP]
+        before = frames[a // STEP - 1] if a else {}
+        temps = [f["temp"] for f in part]
+        out.append({**{k: round(part[-1][k] - before.get(k, 0), 2) for k in TRACE},
+                    "gust": max(f["gust"] for f in part), "high": max(temps), "low": min(temps)})
     return out
 
-def scan(is_mock):
+def guidance(raw, nws):
     """
-    Small sample of every model: 72 h totals show the model spread, a 7-day timeline shows storm timing.
+    Each source on its own at one place: {source: [[snow, ice, rain, gust, high, low] per period]}.
+    Values are None where the source has no data, so a missing forecast never looks like a dry one.
     """
-    raw = (mock if is_mock else fetch)(list(SCAN.values()), MENU, SPAN)
-    spread = {}
-    for m in MENU:
-        spread[m] = {}
-        for n, r in zip(SCAN, raw):
-            f = process(r, [m], SPAN)[:72 // STEP]
-            spread[m][n] = f[-1] | {"gust": max(x["gust"] for x in f), "temp": min(x["temp"] for x in f)}
-    blended = [process(r, MENU, SPAN) for r in raw]
-    return {"spread": spread, "timeline": timeline(blended), "storm_ends_hour": storm_hours(blended)}
+    h, out = raw["hourly"], {}
+    for source in MENU + ["NWS"]:
+        is_nws = source == "NWS"
+        rows = []
+        for (a, b), row in zip(PERIODS, period_values(process(raw, [] if is_nws else [source], SPAN, nws if is_nws else None))):
+            def known(key, var):
+                column = h.get(f"{var}_{source}") or [None] * SPAN
+                values = [nws.get(key, {}).get(t) for t in h["time"][a:b]] if is_nws else column[a:b]
+                return sum(v is not None for v in values) >= .75 * (b - a)
+            temp = known("t", "temperature_2m")
+            wet = temp and known("rh", "relative_humidity_2m") and known("p", "precipitation")
+            ok = {"snow": wet, "ice": wet, "rain": wet, "gust": known("g", "wind_gusts_10m"), "high": temp, "low": temp}
+            rows.append([row[k] if ok[k] else None for k in LIMITS])
+        if any(v is not None for row in rows for v in row):
+            out[source] = rows
+    return out
 
-def plan(summary, active):
+def read_forecast(reply):
     """
-    Ask Grok to pick maps, models and a map duration for this cycle's work.
+    Check Grok's numbers: {place: [{field: value} or None per period]}. Raises if too much is missing.
     """
-    p = ask("You are the chief meteorologist for a Mid-Atlantic forecast site. Decide this cycle's work. "
-            f"Choose 1-4 maps from {PRODUCTS}, 1-4 models from {MENU}, and the map duration in hours "
-            f"(a multiple of {STEP}, from 24 to {SPAN}). The duration must cover the full storm, from now until "
-            "precipitation and strong wind have ended everywhere in the region. With no storm, use 48. "
-            "Favor hazards. Skip maps with nothing to show. Reply with JSON only: "
-            '{"maps": [], "models": [], "hours": n, "reason": str under 50 words}.\n'
-            + json.dumps({"sample (snow/ice/rain inches, gust mph, temp F is the minimum)": summary,
-                          "alerts": active}))
-    try:
-        hours = math.ceil(float(p["hours"]) / STEP) * STEP
-    except (KeyError, TypeError, ValueError, OverflowError):
-        hours = DEFAULT["hours"]
-    return {"maps": [m for m in p["maps"] if m in PRODUCTS][:4] or DEFAULT["maps"],
-            "models": [m for m in p["models"] if m in MENU] or DEFAULT["models"],
-            "hours": min(SPAN, max(24, hours)), "reason": str(p.get("reason", ""))}
+    out, good = {}, 0
+    for name in ANCHORS:
+        rows = reply["forecast"].get(name)
+        rows = rows if isinstance(rows, list) and len(rows) == len(PERIODS) else [None] * len(PERIODS)
+        out[name] = []
+        for row in rows:
+            try:
+                values = dict(zip(LIMITS, map(float, row), strict=True))
+                if not all(map(math.isfinite, values.values())):
+                    raise ValueError("not a number")
+            except (TypeError, ValueError):
+                out[name].append(None)
+                continue
+            values = {k: min(hi, max(lo, values[k])) for k, (lo, hi) in LIMITS.items()}
+            values["low"], values["high"] = sorted((values["low"], values["high"]))
+            out[name].append(values)
+            good += 1
+    if good < .8 * len(ANCHORS) * len(PERIODS):
+        raise ValueError(f"only {good} of {len(ANCHORS) * len(PERIODS)} forecast rows are usable")
+    return out
 
-def review(cities, obs, choice):
+def grok_forecast(start, sources, obs, active):
     """
-    Ask Grok to review our blended numbers and current observations, then make its own call.
+    Grok reviews every source, then issues its own forecast. Returns (its notes, its numbers).
     """
-    return ask("You are the chief meteorologist. Below are our blended numbers per city and current "
-               "observations (SI units). Make your own call. Reply with JSON only: "
-               '{"headline": str, "discussion": str under 120 words, "confidence": "low"|"moderate"|"high", '
-               '"adjustments": [{"lat": n, "lon": n, "radius": degrees, "product": "snow"|"ice"|"rain"|"gust", '
-               '"factor": 0.7-1.3}]}. Do not invent observations.\n'
-               + json.dumps({"plan": choice, "cities": cities, "observations": obs}))
+    t0 = dt.datetime.fromisoformat(start)
+    at = lambda hour: (t0 + dt.timedelta(hours=hour)).strftime("%a %d %H")
+    prompt = (
+        "You are the chief meteorologist for a Mid-Atlantic forecast site. The forecast maps are drawn from the "
+        "numbers you issue, so this is your forecast, not a summary of the models.\n"
+        "First review the guidance: compare the models and the National Weather Service (NWS) at each place, note "
+        "where they agree, find outliers, and check the first period against the observations and active alerts. "
+        "Consider storm track and timing, rain/snow line, cold air damming, elevation, upslope and lake-effect snow, "
+        "coastal influence, downslope drying and each model's known biases.\n"
+        "Then make your own forecast for every place and every period. Do not just average the guidance or copy "
+        "one source: weigh it, and depart from it where your judgment says so. Keep neighboring places and "
+        "consecutive periods physically consistent, and stay near the consensus when you have no reason to leave it.\n"
+        f"Each row is [{', '.join(LIMITS)}] for one period: snow, ice and rain are inches falling in that period only "
+        "(rain excludes the water in snow and ice), gust is the peak in mph, high and low are the warmest and "
+        "coldest 3-hour average temperature in F. null means the source has no data, not zero.\n"
+        'Reply with JSON only: {"model_review": str under 120 words on how the models differ and which you '
+        'trusted, "forecast": {place: [one row per period, in order]}, "headline": str, '
+        '"discussion": str under 120 words for the public describing your forecast, '
+        f'"confidence": "low"|"moderate"|"high"}}. Include all {len(ANCHORS)} places with exactly {len(PERIODS)} '
+        "rows of 6 numbers each, never null. Do not invent observations.\n"
+        + json.dumps({"periods_utc": [f"{at(a)}Z to {at(b)}Z" for a, b in PERIODS],
+                      "places": {n: {"lat": la, "lon": lo, "guidance": g} for (n, (la, lo)), g in zip(ANCHORS.items(), sources)},
+                      "observations (SI units)": obs, "active_alerts": active}, separators=(",", ":")))
+    for attempt in range(2):
+        try:
+            reply = ask(prompt)
+            return reply, read_forecast(reply)
+        except Exception as e:
+            if attempt:
+                raise
+            print("Grok forecast failed, trying once more:", repr(e))
 
-def adjust(points, grid, adjustments):
+def reshape(frames, targets):
     """
-    Adjust the blended forecast based on expert input.
+    Rebuild one point's frames so every period matches its target values. The model blend only decides
+    how each amount is spread over the hours within the period.
     """
-    for (la, lo), frames in zip(points, grid):
-        scale = dict.fromkeys(["snow", "ice", "rain", "gust"], 1.0)
-        for a in adjustments:
-            if a.get("product") in scale:
-                w = math.exp(-(math.hypot((lo - a["lon"]) * .77, la - a["lat"]) / max(.2, a["radius"])) ** 2)
-                scale[a["product"]] *= 1 + (min(1.3, max(.7, float(a["factor"]))) - 1) * w
-        for f in frames:
-            for k, s in scale.items():
-                f[k] = round(f[k] * min(1.3, max(.7, s)), 2)
+    out, total = [], dict.fromkeys(["snow", "ice", "rain", "liq"], 0.0)
+    for (a, b), base, want in zip(PERIODS, period_values(frames), targets):
+        ids = range(a // STEP, b // STEP)
+        steps = {k: [max(0, frames[i][k] - (frames[i - 1][k] if i else 0)) for i in ids] for k in total}
+        share = {}
+        for k in TRACE:
+            shape = next((s for s in (steps[k], steps["liq"]) if sum(s) > 0), [1] * len(ids))
+            share[k] = [x / sum(shape) for x in shape]
+        spread = base["high"] - base["low"]
+        for n, i in enumerate(ids):
+            f = dict(frames[i])
+            place = (f["temp"] - base["low"]) / spread if spread else .5
+            f["temp"] = round(want["low"] + place * (want["high"] - want["low"]))
+            f["gust"] = round(f["gust"] * want["gust"] / base["gust"] if base["gust"] else want["gust"])
+            fell = {k: want[k] * share[k][n] for k in TRACE}
+            for k in TRACE:
+                total[k] += fell[k]
+            total["liq"] += fell["rain"] + fell["ice"] + fell["snow"] / snow_ratio((f["temp"] - 32) * 5 / 9)
+            out.append(f | {k: round(v, 2) for k, v in total.items()})
+    return out
+
+def draw_maps(points, blend, forecast):
+    """
+    Turn Grok's numbers into frames for every point. At its anchor places the result is Grok's forecast;
+    in between, Grok's departure from the blend is interpolated, which keeps terrain and coastal detail.
+    """
+    base = [period_values(f) for f in blend]
+    where = {p: i for i, p in enumerate(points)}
+    change = []  # per period: [(lat, lon, {field: Grok minus blend})]
+    for n in range(len(PERIODS)):
+        change.append([(*ANCHORS[name], {k: rows[n][k] - base[where[ANCHORS[name]]][n][k] for k in LIMITS})
+                       for name, rows in forecast.items() if rows[n]])
+    out = []
+    for (la, lo), frames, values in zip(points, blend, base):
+        targets = []
+        for anchors, row in zip(change, values):
+            # inverse distance cubed: the nearest anchors dominate, and an anchor gets exactly its own value
+            weights = [1 / max(1e-6, math.hypot((lo - x) * .77, la - y)) ** 3 for y, x, _ in anchors]
+            size = sum(weights) or 1
+            want = {k: row[k] + sum(w * d[k] for w, (_, _, d) in zip(weights, anchors)) / size for k in LIMITS}
+            for k, least in TRACE.items():
+                want[k] = want[k] if want[k] >= least else 0
+            want["gust"] = max(0, want["gust"])
+            want["low"], want["high"] = sorted((want["low"], want["high"]))
+            targets.append(want)
+        out.append(reshape(frames, targets))
+    return out
 
 def city_values(frames):
     """
@@ -336,46 +402,35 @@ def main():
     Main function to orchestrate the forecasting process.
     """
     is_mock = "--mock" in sys.argv
-    choice = dict(DEFAULT)
-    if not is_mock:
-        try:
-            choice = plan(scan(False), alerts())
-        except Exception as e:
-            print("planning failed, using default:", e)
-    print("plan:", choice)
-    models, hours = choice["models"], SPAN
     grid_pts = [(la, lo) for la in LATS for lo in LONS]
-    points = grid_pts + list(CITIES.values())
-    raw = (mock if is_mock else fetch)(points, models, hours)
+    points = grid_pts + list(ANCHORS.values())  # ANCHORS starts with the cities
+    raw = (mock if is_mock else fetch)(points, MENU, SPAN)
     if is_mock:
         nws = [{} for _ in points]
     else:
         with ThreadPoolExecutor(4) as pool:
             nws = list(pool.map(nws_series, points))
     print(f"NWS data at {sum(map(bool, nws))} of {len(nws)} points (the rest use models only)")
-    frames = [process(r, models, hours, n) for r, n in zip(raw, nws)]
-    city_frames = frames[len(grid_pts):]
-    # safety net: never let the map stop before the storm does in the blended forecast
-    needed = min(SPAN, storm_hours(city_frames))
-    if needed > choice["hours"]:
-        print(f"map extended from {choice['hours']} to {needed} h to cover the storm")
-        choice["hours"] = needed
-    note = {"headline": "Automated model blend", "discussion": "Forecaster review unavailable for this run.",
-            "confidence": "low"}
-    adjustments = []
+    frames = [process(r, MENU, SPAN, n) for r, n in zip(raw, nws)]
+    start = raw[0]["hourly"]["time"][0]
+    first = len(grid_pts)
+    note = {"headline": "Automated model blend", "discussion": "Forecaster unavailable for this run. "
+            "The maps show a blend of National Weather Service and model data.", "confidence": "low"}
     if not is_mock:
         try:
-            note = review({n: city_values(f[:choice["hours"] // STEP]) for n, f in zip(CITIES, city_frames)}, observations(), choice)
-            adjustments = note.get("adjustments", [])
-            adjust(points, frames, adjustments)
+            sources = [guidance(r, n) for r, n in zip(raw[first:], nws[first:])]
+            reply, forecast = grok_forecast(start, sources, observations(), alerts())
+            frames, note = draw_maps(points, frames, forecast), reply
+            print("model review:", note.get("model_review"))
         except Exception as e:
-            print("review failed:", e)
+            print("Grok forecast failed, publishing the model blend:", repr(e))
     data = {"issued": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
-            "start": raw[0]["hourly"]["time"][0] + "Z", "step": STEP, "lats": LATS, "lons": LONS,
-            "plan": choice, "nws_share": round(sum(map(bool, nws)) / len(nws), 2), "grid": frames[:len(grid_pts)],
+            "start": start + "Z", "step": STEP, "lats": LATS, "lons": LONS,
+            "plan": {"maps": PRODUCTS, "models": MENU, "hours": SPAN},
+            "nws_share": round(sum(map(bool, nws)) / len(nws), 2), "grid": frames[:first],
             "cities": [{"name": n, "lat": CITIES[n][0], "lon": CITIES[n][1], **city_values(f), "f": f}
-                       for n, f in zip(CITIES, city_frames)],
-            **{k: note.get(k, "") for k in ("headline", "discussion", "confidence")}}
+                       for n, f in zip(CITIES, frames[first:])],
+            **{k: note.get(k, "") for k in ("headline", "discussion", "confidence", "model_review")}}
     text = json.dumps(data, separators=(",", ":"))
     (SITE / "data.json").write_text(text)
     if not is_mock:
