@@ -201,12 +201,17 @@
       color: #94A3B8;
     }
 
-    #bar {
+    #key {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      align-items: center;
+      gap: 3px 10px;
+      font-size: 12px;
+    }
+
+    #rain, #snow {
       height: 8px;
       border-radius: 99px;
-      /* NOAA's own colors for 5 to 70 dBZ */
-      background: linear-gradient(90deg, #536aa3, #5085b7, #58c1b8, #30d65b, #0caf11, #0a730c, #84a004,
-          #f4ca17, #f4b217, #d00808, #a90808, #f1b9fd, #f174fd, #8200e7);
     }
 
     #scale {
@@ -216,8 +221,16 @@
       color: #94A3B8;
     }
 
+    #scale i {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      margin-right: 4px;
+      border-radius: 99px;
+    }
+
     #stage .maplibregl-ctrl-bottom-right {
-      bottom: 142px;
+      bottom: 158px;
     }
 
     #stage .maplibregl-ctrl-attrib {
@@ -250,8 +263,11 @@
         <button id="more" aria-expanded="false" aria-controls="layers">Layers</button>
       </div>
       <p id="status" role="status">Loading radar…</p>
-      <div id="bar"></div>
-      <div id="scale"><span>Light</span><span>Moderate</span><span>Heavy</span><span>Extreme</span></div>
+      <div id="key">
+        <span>Rain</span><div id="rain"></div>
+        <span>Snow</span><div id="snow"></div>
+        <span></span><div id="scale"><span>Light</span><span><i id="hail"></i>Hail</span><span><i id="unknown"></i>Type unknown</span><span>Heavy</span></div>
+      </div>
     </div>
   </div>
 
@@ -260,8 +276,11 @@
   <script>
     const $ = id => document.getElementById(id);
 
-    // NOAA's national radar mosaic: public domain, a new scan about every 2 minutes, kept for 2 hours
-    const RADAR = 'https://opengeo.ncep.noaa.gov/geoserver/conus/conus_bref_qcd/ows?service=WMS';
+    // NOAA's national radar mosaic: public domain, a new scan about every 2 minutes, kept for 2 hours.
+    // One layer has the strength of the echoes, the other what is falling: rain, snow or hail.
+    const RADAR = 'https://opengeo.ncep.noaa.gov/geoserver/conus/ows?service=WMS';
+    const STRENGTH = 'conus_bref_qcd';
+    const TYPE = 'conus_pcpn_typ';
     const LOOP = 60 * 6e4;     // the slider covers the last hour
     const SPACING = 5 * 6e4;   // with one scan for every 5 minutes
     const LATE = 15 * 6e4;     // warn when the newest scan is older than this
@@ -269,6 +288,7 @@
 
     let map, marker;
     let frames = [];           // scan times as NOAA writes them, oldest first
+    let types = [];            // times of the precipitation type maps
     let timer = null;
     let wanted = false;        // play was pressed, and the scans may still be loading
 
@@ -281,9 +301,12 @@
       const r = await fetch(RADAR + '&version=1.3.0&request=GetCapabilities', { cache: 'no-cache' });
       if (!r.ok) throw Error(r.status);
       const xml = new DOMParser().parseFromString(await r.text(), 'text/xml');
-      const list = [...xml.getElementsByTagName('Dimension')]
-        .find(d => d.getAttribute('name') == 'time')?.textContent.trim().split(',').filter(at) || [];
+      const times = name => [...xml.getElementsByTagName('Layer')]
+        .find(l => [...l.children].some(c => c.tagName == 'Name' && c.textContent == name))
+        ?.getElementsByTagName('Dimension')[0]?.textContent.trim().split(',').filter(at) || [];
+      const list = times(STRENGTH);
       if (!list.length) throw Error('no scans listed');
+      types = times(TYPE);
 
       // the first scan in each 5 minutes, so earlier choices stay put as new scans arrive, plus the newest
       const newest = list.at(-1);
@@ -293,6 +316,119 @@
         if (at(newest) - at(f) <= LOOP && !slots.has(slot)) slots.set(slot, f);
       }
       return [...new Set([...slots.values(), newest])];
+    }
+
+    // ---- Colors by type ----
+
+    // NOAA sends finished pictures, so the strength is read back from the colors. This is its color scale, as
+    // position:color with straight blends between. Position 0 is -25 dBZ and each step is 0.2 dBZ.
+    const NOAA = blend((
+      '0:8d817f 25:969154 26:979355 75:d1d3b4 76:d0d2b4 120:999fb4 121:989fb5 154:5d71a6 155:5c71a6 '
+      + '175:435fa0 176:4462a1 200:5dadce 201:5dafcc 225:50d69f 226:4ed699 249:0fd617 250:0ed414 276:0a850e '
+      + '277:0b840e 299:095f09 300:0d6008 324:fadf00 325:fee101 350:eab32d 351:ebb32b 374:feb101 375:fd0000 '
+      + '400:a20f10 401:a30f10 424:b00000 425:fefcff 450:e374fc 451:e574fc 474:fe75ff 475:aa00fb 499:5b00d3 ').trim(), 500);
+
+    // Ours, as dBZ:color. Snow reflects less than rain, so its colors change at lower values.
+    const SCALES = {
+      rain: '5:2f6b3a 15:2f9e44 25:51e05f 35:f7e733 42:ff9f1c 50:f03e3e 60:b0122b 70:7a0c22',
+      snow: '5:3d5a99 15:4a8cf0 25:7cc4ff 33:c9e8ff 40:ffffff',
+      unknown: '5:4b5563 25:9ca3af 45:e5e7eb'
+    };
+    const HAIL = 'ff4fd8';
+    const PAINT = Object.fromEntries(Object.entries(SCALES).map(([k, v]) =>
+      [k, blend(v.replace(/(\d+):/g, (_, dbz) => `${(+dbz + 25) * 5}:`), 500)]));
+    PAINT.hail = blend(`0:${HAIL}`, 500);
+
+    // A list of n [r, g, b] from "position:color" stops
+    function blend(text, n) {
+      const stops = text.split(' ').map(s => s.split(':'))
+        .map(([p, c]) => [+p, [0, 2, 4].map(i => parseInt(c.slice(i, i + 2), 16))]);
+      return Array.from({ length: n }, (_, x) => {
+        const i = stops.findIndex(s => s[0] >= x);
+        if (i < 0) return stops.at(-1)[1];
+        const [b, to] = stops[i];
+        const [a, from] = stops[i - 1] || stops[i];
+        return from.map((c, k) => b == a ? to[k] : Math.round(c + (to[k] - c) * (x - a) / (b - a)));
+      });
+    }
+
+    const apart = (a, r, g, b) => (a[0] - r) ** 2 + (a[1] - g) ** 2 + (a[2] - b) ** 2;
+    const closest = (list, r, g, b) => {
+      let best = 0;
+      for (let i = 1; i < list.length; i++) if (apart(list[i], r, g, b) < apart(list[best], r, g, b)) best = i;
+      return best;
+    };
+    const remember = find => {
+      const known = new Map();
+      return (d, i) => {
+        const key = d[i] << 16 | d[i + 1] << 8 | d[i + 2];
+        if (!known.has(key)) known.set(key, find(d[i], d[i + 1], d[i + 2]));
+        return known.get(key);
+      };
+    };
+    const strength = remember((...c) => closest(NOAA, ...c));
+    // NOAA's seven types. Five are kinds of rain: widespread, cool, thunderstorm and two tropical ones.
+    const KINDS = [['rain', 4, 80, 164], ['snow', 200, 200, 200], ['rain', 255, 50, 50], ['hail', 145, 0, 145],
+      ['rain', 110, 255, 255], ['rain', 0, 255, 0], ['rain', 0, 150, 0]];
+    const kind = remember((...c) => PAINT[KINDS[closest(KINDS.map(k => k.slice(1)), ...c)][0]]);
+
+    async function picture(name, time, box, signal) {
+      const r = await fetch(`${RADAR}&version=1.1.1&request=GetMap&layers=${name}&styles=&format=image/png&transparent=true`
+        + `&srs=EPSG:3857&width=512&height=512&bbox=${box}&time=${time}`, { signal });
+      if (!r.ok || !r.headers.get('content-type')?.startsWith('image/')) throw Error(`radar picture ${r.status}`);
+      const image = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+      const canvas = Object.assign(document.createElement('canvas'), { width: 512, height: 512 });
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      ctx.drawImage(image, 0, 0);
+      image.close();
+      return ctx.getImageData(0, 0, 512, 512);
+    }
+
+    // The type at a pixel, or at the nearest one that has it: the two layers do not line up exactly at the edges
+    function typeAt(d, x, y) {
+      let i = (y * 512 + x) * 4;
+      if (d[i + 3] > 127) return kind(d, i);
+      for (const far of [1, 2, 4, 8, 12]) {
+        for (let dy = -far; dy <= far; dy += far) {
+          for (let dx = -far; dx <= far; dx += far) {
+            if (x + dx < 0 || x + dx > 511 || y + dy < 0 || y + dy > 511) continue;
+            i = ((y + dy) * 512 + x + dx) * 4;
+            if (d[i + 3] > 127) return kind(d, i);
+          }
+        }
+      }
+      return PAINT.unknown;
+    }
+
+    // Map tiles with addresses like precip://<strength time>/<type time>/<box>
+    async function tile({ url }, { signal }) {
+      const [time, typeTime, box] = url.slice('precip://'.length).split('/');
+      const [echo, type] = await Promise.all([
+        picture(STRENGTH, time, box, signal),
+        typeTime == 'none' ? null : picture(TYPE, typeTime, box, signal).catch(e => {
+          if (signal.aborted) throw e;
+          console.error(e);
+          return null; // gray shows that the type is not known
+        })
+      ]);
+      const d = echo.data;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] < 128) {
+          d[i + 3] = 0;
+          continue;
+        }
+        const p = i / 4;
+        const paint = type ? typeAt(type.data, p % 512, p >> 9) : PAINT.unknown;
+        [d[i], d[i + 1], d[i + 2]] = paint[strength(d, i)];
+        d[i + 3] = 255;
+      }
+      return { data: await createImageBitmap(echo) };
+    }
+
+    // The type map closest in time to a scan
+    function typeTime(f) {
+      const best = types.reduce((a, b) => Math.abs(at(b) - at(f)) < Math.abs(at(a) - at(f)) ? b : a, types[0]);
+      return best && Math.abs(at(best) - at(f)) <= LATE ? best : 'none';
     }
 
     // Keep state lines and place names above the radar, and bright enough to read over it
@@ -324,8 +460,7 @@
         tileSize: 512,
         maxzoom: 9, // the radar has no finer detail than this
         attribution: 'Radar: <a href="https://www.weather.gov" target="_blank" rel="noopener">NOAA/NWS</a>',
-        tiles: [RADAR + '&version=1.1.1&request=GetMap&layers=conus_bref_qcd&styles=&format=image/png&transparent=true'
-          + '&srs=EPSG:3857&width=512&height=512&bbox={bbox-epsg-3857}&time=' + f]
+        tiles: [`precip://${f}/${typeTime(f)}/{bbox-epsg-3857}`]
       });
       map.addLayer({
         id: layer(f), type: 'raster', source: layer(f),
@@ -623,7 +758,7 @@
     }
 
     function radarPanel() {
-      for (const id of ['controls', 'status', 'bar', 'scale']) $(id).style.display = on.radar ? '' : 'none';
+      for (const id of ['controls', 'status', 'key']) $(id).style.display = on.radar ? '' : 'none';
       $('head').style.justifyContent = on.radar ? '' : 'flex-end';
     }
 
@@ -635,7 +770,7 @@
             <small>${Object.entries(key).map(([k, c]) => `<i style="background: ${c}"></i>${k}&ensp;`).join('')}</small>
             <small id="n-${id}" role="status"></small></span>
         </label>`;
-      $('layers').innerHTML = row('radar', 'Radar', 'Rain and snow over the past hour')
+      $('layers').innerHTML = row('radar', 'Radar', 'Rain, snow and hail over the past hour. Sleet and freezing rain are not marked separately.')
         + Object.entries(LAYERS).map(([id, l]) => row(id, l.name, l.about, l.key)).join('');
       $('layers').onchange = e => toggle(e.target.dataset.layer, e.target.checked);
       $('more').onclick = () => {
@@ -693,6 +828,12 @@
 
     let ready = false; // the background map has loaded
     picker();
+    for (const [id, from, to] of [['rain', 5, 60], ['snow', 5, 40]]) {
+      const colours = Array.from({ length: 12 }, (_, i) => `rgb(${PAINT[id][Math.round((from + (to - from) * i / 11 + 25) * 5)]})`);
+      $(id).style.background = `linear-gradient(90deg, ${colours})`;
+    }
+    $('hail').style.background = '#' + HAIL;
+    $('unknown').style.background = `rgb(${PAINT.unknown[200]})`;
 
     function go(p, jump) {
       marker.setLngLat([p.lon, p.lat]);
@@ -705,6 +846,7 @@
 
     try {
       const p = App.place();
+      maplibregl.addProtocol('precip', tile);
       map = new maplibregl.Map({
         container: 'map',
         style: 'https://tiles.openfreemap.org/styles/dark',
