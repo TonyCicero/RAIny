@@ -71,6 +71,106 @@
       gap: 12px;
     }
 
+    #head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    #head #controls {
+      flex: 1;
+      min-width: 0;
+    }
+
+    #head #status {
+      flex: 1;
+      margin: 0;
+    }
+
+    #more {
+      flex: none;
+      min-height: 44px;
+      padding: 0 14px;
+      font: inherit;
+      color: #00E5FF;
+      background: #121826;
+      border: 1px solid #2A364F;
+      border-radius: 999px;
+      cursor: pointer;
+    }
+
+    #layers {
+      max-height: 45vh;
+      overflow-y: auto;
+      margin-bottom: 8px;
+      padding-bottom: 4px;
+      border-bottom: 1px solid #1E293B;
+    }
+
+    #layers label {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-height: 48px;
+      cursor: pointer;
+    }
+
+    #layers input {
+      flex: none;
+      width: 20px;
+      height: 20px;
+      accent-color: #00E5FF;
+    }
+
+    #layers span {
+      flex: 1;
+      line-height: 1.3;
+    }
+
+    #layers small {
+      display: block;
+      color: #94A3B8;
+    }
+
+    #layers i {
+      display: inline-block;
+      width: 9px;
+      height: 9px;
+      margin: 0 4px 0 0;
+      border-radius: 99px;
+    }
+
+    #stage .maplibregl-popup-content {
+      padding: 12px 34px 12px 14px;
+      color: #E2E8F0;
+      background: #121826;
+      border: 1px solid #2A364F;
+      border-radius: 12px;
+      font: 14px/1.45 'Space Grotesk', system-ui, sans-serif;
+      max-height: 40vh;
+      overflow-y: auto;
+    }
+
+    #stage .maplibregl-popup-content p {
+      margin: 0 0 8px;
+      overflow-wrap: anywhere;
+    }
+
+    #stage .maplibregl-popup-content a {
+      color: #00E5FF;
+    }
+
+    #stage .maplibregl-popup-close-button {
+      width: 34px;
+      height: 34px;
+      font-size: 20px;
+      color: #94A3B8;
+    }
+
+    #stage .maplibregl-popup-tip {
+      display: none;
+    }
+
     #play {
       flex: none;
       width: 44px;
@@ -140,10 +240,14 @@
     <div id="map"></div>
     <div id="places"></div>
     <div id="panel">
-      <div id="controls">
-        <button id="play" aria-label="Play" disabled>▶&#xFE0E;</button>
-        <input id="t" type="range" min="0" max="0" value="0" aria-label="Radar time" disabled>
-        <span id="time">–</span>
+      <div id="layers" hidden></div>
+      <div id="head">
+        <div id="controls">
+          <button id="play" aria-label="Play" disabled>▶&#xFE0E;</button>
+          <input id="t" type="range" min="0" max="0" value="0" aria-label="Radar time" disabled>
+          <span id="time">–</span>
+        </div>
+        <button id="more" aria-expanded="false" aria-controls="layers">Layers</button>
       </div>
       <p id="status" role="status">Loading radar…</p>
       <div id="bar"></div>
@@ -192,11 +296,12 @@
     }
 
     // Keep state lines and place names above the radar, and bright enough to read over it
-    let above; // the lowest layer that stays above the radar
+    let above;  // the lowest layer that stays above the radar
+    let labels; // the lowest layer of place names
     function arrange() {
       const layers = map.getStyle().layers;
       const last = layers.findLastIndex(l => l.type != 'symbol');
-      const labels = layers[last + 1]?.id;
+      labels = layers[last + 1]?.id;
       const borders = layers.filter(l => l['source-layer'] == 'boundary' && l.type == 'line').map(l => l.id);
       for (const id of borders) {
         map.moveLayer(id, labels);
@@ -240,7 +345,7 @@
       if (!now) return;
       add(now);
       for (const f of frames) {
-        if (map.getLayer(layer(f))) map.setPaintProperty(layer(f), 'raster-opacity', f == now ? OPACITY : 0);
+        if (map.getLayer(layer(f))) map.setPaintProperty(layer(f), 'raster-opacity', f == now && on.radar ? OPACITY : 0);
       }
       $('time').textContent = clock(now);
       const old = Date.now() - at(frames.at(-1));
@@ -250,6 +355,7 @@
     }
 
     async function update() {
+      if (!on.radar) return;
       let next;
       try {
         next = await scans();
@@ -307,7 +413,286 @@
     $('play').onclick = () => (wanted ? stop() : play());
     $('t').oninput = () => (wanted ? stop() : show());
 
+    // ---- Other layers ----
+
+    const KEEP = 'rainy.layers';
+    const on = { radar: true };
+    try {
+      Object.assign(on, JSON.parse(localStorage.getItem(KEEP)));
+    } catch {
+      // storage is blocked or damaged: start with the radar only
+    }
+
+    const when = t => new Date(t).toLocaleString('en-US',
+      { timeZone: 'America/New_York', weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET';
+    const title = s => String(s).toLowerCase().replace(/\b[a-z]/g, c => c.toUpperCase());
+    const DAY = 864e5;
+
+    // Storm report codes used by the weather service, as words
+    const REPORTS = { TSTM: 'Thunderstorm', WND: 'Wind', GST: 'Gust', DMG: 'Damage', FLD: 'Flood', HVY: 'Heavy' };
+    const reportKind = t =>
+      /TORNADO|FUNNEL|WATERSPOUT/.test(t) ? 'tornado' :
+      /HAIL/.test(t) ? 'hail' :
+      /SNOW|ICE|SLEET|FREEZ|BLIZZARD/.test(t) ? 'winter' :
+      /FLOOD|DEBRIS|RAIN|SURGE/.test(t) ? 'flood' :
+      /WND|WIND/.test(t) ? 'wind' : 'other';
+    const match = (key, colours, other) => ['match', ['get', key], ...Object.entries(colours).flat(), other];
+    const ALERT = { warning: '#FF5252', watch: '#FFB300', advisory: '#FFF176' };
+    const REPORT = { tornado: '#FF1744', hail: '#76FF03', wind: '#40C4FF', flood: '#1DE9B6', winter: '#E1BEE7' };
+    const AGE = { day: '#FF5252', week: '#FF9800' };
+
+    /*
+      url: GeoJSON. tidy: turns a feature into what is shown, or null to leave it out. Its properties need title and
+      text, plus whatever paint uses. link is where to read more.
+    */
+    const LAYERS = {
+      alerts: {
+        name: 'Weather alerts',
+        about: 'Active warnings, watches and advisories',
+        key: { Warning: ALERT.warning, Watch: ALERT.watch, Advisory: ALERT.advisory },
+        credit: ['NWS', 'https://www.weather.gov'],
+        every: 3,
+        url: () => 'https://mapservices.weather.noaa.gov/eventdriven/rest/services/WWA/watch_warn_adv/MapServer/1/query?'
+          + new URLSearchParams({
+            where: '1=1', outFields: 'prod_type,ends,expiration', f: 'geojson', outSR: 4326, inSR: 4326,
+            geometry: '-127,23,-65,50', geometryType: 'esriGeometryEnvelope', maxAllowableOffset: .02, geometryPrecision: 3
+          }),
+        tidy: p => {
+          // the service also carries notices that are not about weather, such as child abductions
+          const level = /Warning$/.test(p.prod_type) ? 'warning' : /Watch$/.test(p.prod_type) ? 'watch'
+            : /(Advisory|Weather Statement|Air Quality Alert)$/.test(p.prod_type) ? 'advisory' : null;
+          const until = Date.parse(p.ends) || Date.parse(p.expiration);
+          if (!level || /Test|Law Enforcement/.test(p.prod_type) || until < Date.now()) return null;
+          return { level, title: p.prod_type, text: until ? `Until ${when(until)}` : '',
+            order: { warning: 3, watch: 2, advisory: 1 }[level] };
+        }
+      },
+      reports: {
+        name: 'Storm reports',
+        about: 'Damage, flooding, hail, wind and snow reported in the past 24 hours',
+        key: { Tornado: REPORT.tornado, Hail: REPORT.hail, Wind: REPORT.wind, Flood: REPORT.flood, Winter: REPORT.winter },
+        credit: ['NWS via Iowa State University', 'https://mesonet.agron.iastate.edu'],
+        every: 5,
+        url: () => 'https://iem.weather.im/geojson/lsr.geojson?hours=24',
+        tidy: p => {
+          const type = p.typetext || '';
+          const amount = p.magf ? ` · ${p.magf} ${String(p.unit || '').toLowerCase()}` : '';
+          return { kind: reportKind(type), order: Date.parse(p.valid),
+            title: title(type.replace(/\b[A-Z]+\b/g, w => REPORTS[w] || w)) + amount,
+            text: [[p.city, p.state].filter(Boolean).join(', '), when(p.valid), p.remark].filter(Boolean).join('\n') };
+        },
+        paint: { 'circle-radius': 6, 'circle-color': match('kind', REPORT, '#CBD5E1') }
+      },
+      fires: {
+        name: 'Wildfires',
+        about: 'U.S. fires found in the past 90 days and not fully contained',
+        key: { Wildfire: '#FF6D00' },
+        credit: ['NIFC', 'https://www.nifc.gov'],
+        every: 15,
+        url: () => 'https://services3.arcgis.com/T4QMspbfLg3qTGWY/arcgis/rest/services/WFIGS_Incident_Locations_Current/FeatureServer/0/query?'
+          + new URLSearchParams({
+            where: "IncidentTypeCategory='WF' AND (PercentContained IS NULL OR PercentContained < 100)",
+            outFields: 'IncidentName,IncidentSize,PercentContained,FireDiscoveryDateTime', f: 'geojson', outSR: 4326
+          }),
+        // many old fires are never marked as contained, so leave those out
+        tidy: p => !(Date.now() - p.FireDiscoveryDateTime < 90 * DAY) ? null : ({
+          size: p.IncidentSize || 0, order: p.IncidentSize || 0,
+          title: `${title(p.IncidentName)} Fire`.replace(/ Fire Fire$/, ' Fire'),
+          text: [p.IncidentSize != null && `${Math.round(p.IncidentSize).toLocaleString('en-US')} acres`,
+            p.PercentContained != null && `${p.PercentContained}% contained`,
+            p.FireDiscoveryDateTime && `Found ${when(p.FireDiscoveryDateTime)}`].filter(Boolean).join('\n')
+        }),
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['sqrt', ['get', 'size']], 0, 5, 30, 8, 150, 14, 400, 20],
+          'circle-color': '#FF6D00'
+        }
+      },
+      quakes: {
+        name: 'Earthquakes',
+        about: 'Magnitude 2.5 and up worldwide, past 30 days',
+        key: { 'Past day': AGE.day, 'Past week': AGE.week, Older: '#FFD54F' },
+        credit: ['USGS', 'https://earthquake.usgs.gov'],
+        every: 5,
+        url: () => 'https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/2.5_month.geojson',
+        tidy: (p, g) => {
+          if (p.type != 'earthquake' || p.mag == null) return null; // blasts and the like
+          const age = Date.now() - p.time;
+          return { mag: p.mag, order: p.time, age: age < DAY ? 'day' : age < 7 * DAY ? 'week' : 'older',
+            title: `Magnitude ${p.mag.toFixed(1)}`, link: p.url,
+            text: [p.place, when(p.time), `${Math.round(g.coordinates[2] * .621371)} miles deep`].filter(Boolean).join('\n') };
+        },
+        paint: {
+          'circle-radius': ['interpolate', ['linear'], ['get', 'mag'], 2.5, 5, 4, 8, 6, 16, 8, 28],
+          'circle-color': match('age', AGE, '#FFD54F')
+        }
+      }
+    };
+
+    async function json(url) {
+      const late = new AbortController();
+      const timer = setTimeout(() => late.abort(), 30000);
+      try {
+        const r = await fetch(url, { signal: late.signal });
+        if (!r.ok) throw Error(r.status);
+        const d = await r.json();
+        if (!Array.isArray(d.features)) throw Error(d.error?.message || 'no features');
+        return d.features;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const note = (id, text) => {
+      LAYERS[id].note = text;
+      const el = $('n-' + id);
+      if (el) el.textContent = text;
+    };
+
+    async function load(id) {
+      const l = LAYERS[id];
+      if (l.busy) return;
+      l.busy = true;
+      if (!l.loaded) note(id, 'Loading…');
+      try {
+        const features = [];
+        for (const f of await json(l.url())) {
+          const properties = f.geometry && l.tidy(f.properties, f.geometry);
+          if (properties) features.push({ type: 'Feature', geometry: f.geometry, properties });
+        }
+        map.getSource(id).setData({ type: 'FeatureCollection', features });
+        l.loaded = Date.now();
+        note(id, features.length ? `${features.length.toLocaleString('en-US')} on the map` : 'None right now');
+      } catch (e) {
+        console.error(id, e);
+        note(id, l.loaded ? `Could not be updated. Last updated ${clock(new Date(l.loaded).toISOString())}` : 'Unavailable right now. Trying again shortly.');
+      }
+      l.busy = false;
+    }
+
+    // Load the layers that are on and due. Failed ones are tried again every minute.
+    function refresh() {
+      if (document.hidden) return;
+      for (const id in LAYERS) {
+        if (on[id] && Date.now() - (LAYERS[id].loaded || 0) >= LAYERS[id].every * 6e4) load(id);
+      }
+    }
+
+    function addLayers() {
+      const empty = { type: 'FeatureCollection', features: [] };
+      for (const [id, l] of Object.entries(LAYERS)) {
+        const [who, where] = l.credit;
+        map.addSource(id, { type: 'geojson', data: empty,
+          attribution: `${l.name}: <a href="${where}" target="_blank" rel="noopener">${who}</a>` });
+        const layout = { visibility: on[id] ? 'visible' : 'none' };
+        if (l.paint) {
+          map.addLayer({ id, type: 'circle', source: id, layout: { ...layout, 'circle-sort-key': ['get', 'order'] },
+            paint: { 'circle-opacity': .8, 'circle-stroke-width': 1.5, 'circle-stroke-color': '#0A0E17', ...l.paint } });
+          continue;
+        }
+        const colour = match('level', ALERT, '#CBD5E1');
+        map.addLayer({ id, type: 'fill', source: id, layout: { ...layout, 'fill-sort-key': ['get', 'order'] },
+          paint: { 'fill-color': colour, 'fill-opacity': .14 } }, labels);
+        map.addLayer({ id: id + '-line', type: 'line', source: id, layout: { ...layout, 'line-sort-key': ['get', 'order'] },
+          paint: { 'line-color': colour, 'line-width': 1.5 } }, labels);
+      }
+      refresh();
+      setInterval(refresh, 6e4);
+    }
+
+    function toggle(id, yes) {
+      on[id] = yes;
+      try {
+        localStorage.setItem(KEEP, JSON.stringify(on));
+      } catch {
+        // the choice lasts until the page closes
+      }
+      popup?.remove();
+      if (id == 'radar') {
+        if (!yes && wanted) stop();
+        radarPanel();
+        if (frames.length) show();
+        if (yes && ready) update();
+        return;
+      }
+      for (const part of [id, id + '-line']) {
+        if (map?.getLayer(part)) map.setLayoutProperty(part, 'visibility', yes ? 'visible' : 'none');
+      }
+      if (ready) refresh();
+      if (!yes) note(id, '');
+      else if (LAYERS[id].loaded) note(id, `Updated ${clock(new Date(LAYERS[id].loaded).toISOString())}`);
+    }
+
+    function radarPanel() {
+      for (const id of ['controls', 'status', 'bar', 'scale']) $(id).style.display = on.radar ? '' : 'none';
+      $('head').style.justifyContent = on.radar ? '' : 'flex-end';
+    }
+
+    function picker() {
+      const row = (id, name, about, key = {}) => `
+        <label>
+          <input type="checkbox" data-layer="${id}"${on[id] ? ' checked' : ''}>
+          <span>${name}<small>${about}</small>
+            <small>${Object.entries(key).map(([k, c]) => `<i style="background: ${c}"></i>${k}&ensp;`).join('')}</small>
+            <small id="n-${id}" role="status"></small></span>
+        </label>`;
+      $('layers').innerHTML = row('radar', 'Radar', 'Rain and snow over the past hour')
+        + Object.entries(LAYERS).map(([id, l]) => row(id, l.name, l.about, l.key)).join('');
+      $('layers').onchange = e => toggle(e.target.dataset.layer, e.target.checked);
+      $('more').onclick = () => {
+        $('layers').hidden = !$('layers').hidden;
+        $('more').setAttribute('aria-expanded', !$('layers').hidden);
+        $('more').textContent = $('layers').hidden ? 'Layers' : 'Done';
+      };
+      radarPanel();
+    }
+
+    // Details for whatever was tapped. Text from the services is added as text, never as HTML.
+    let popup;
+    function hits(point) {
+      const near = [[point.x - 8, point.y - 8], [point.x + 8, point.y + 8]];
+      const shown = Object.keys(LAYERS).filter(id => on[id]);
+      const spots = map.queryRenderedFeatures(near, { layers: shown.filter(id => LAYERS[id].paint) });
+      return spots.length ? spots : map.queryRenderedFeatures(point, { layers: shown.filter(id => !LAYERS[id].paint) });
+    }
+
+    function details(e) {
+      const seen = new Map(); // the same feature can appear once for every map tile it touches
+      for (const f of hits(e.point)) seen.set(f.source + f.properties.title + f.properties.text, f);
+      if (!seen.size) return;
+      const found = [...seen.values()];
+      const box = document.createElement('div');
+      const add = (parent, tag, text) => {
+        const el = document.createElement(tag);
+        el.textContent = text;
+        parent.append(el);
+        return el;
+      };
+      const link = (parent, text, href) => Object.assign(add(parent, 'a', text), { href, target: '_blank', rel: 'noopener' });
+      for (const f of found.slice(0, 5)) {
+        const p = document.createElement('p');
+        add(p, 'b', f.properties.title);
+        for (const line of (f.properties.text || '').split('\n').filter(Boolean)) add(p, 'div', line);
+        if (/^https:\/\/earthquake\.usgs\.gov\//.test(f.properties.link)) link(p, 'Details from USGS', f.properties.link);
+        box.append(p);
+      }
+      if (found.length > 5) add(box, 'p', `And ${found.length - 5} more. Zoom in to tell them apart.`);
+      if (found[0].source == 'alerts') {
+        link(box, 'Full text at weather.gov',
+          `https://forecast.weather.gov/MapClick.php?lat=${e.lngLat.lat.toFixed(3)}&lon=${e.lngLat.lng.toFixed(3)}`);
+      }
+      popup?.remove();
+      // open away from the place bar at the top, the panel at the bottom and the nearer side
+      const { clientWidth: wide, clientHeight: high } = map.getContainer();
+      const side = e.point.x < 150 ? '-left' : e.point.x > wide - 150 ? '-right' : '';
+      popup = new maplibregl.Popup({
+        maxWidth: '280px', focusAfterOpen: false, anchor: (e.point.y < high * .45 ? 'top' : 'bottom') + side
+      }).setLngLat(e.lngLat).setDOMContent(box).addTo(map);
+    }
+
     // ---- Map ----
+
+    let ready = false; // the background map has loaded
+    picker();
 
     function go(p, jump) {
       marker.setLngLat([p.lon, p.lat]);
@@ -336,6 +721,12 @@
       App.onPlace(q => go(q));
       map.once('load', () => {
         arrange();
+        ready = true;
+        addLayers();
+        map.on('click', details);
+        map.on('mousemove', e => {
+          map.getCanvas().style.cursor = hits(e.point).length ? 'pointer' : '';
+        });
         update();
         const due = () => document.hidden || update();
         setInterval(due, 120000);
@@ -344,6 +735,7 @@
             if (wanted) stop();
           } else {
             update();
+            refresh();
           }
         });
       });

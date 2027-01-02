@@ -52,7 +52,9 @@ whenever the app starts sending data somewhere new.
 **Store description:** Google requires the sources and this statement in the description:
 
 > RAIny is not a government app and does not represent any government agency. Current conditions, alerts and radar
-> come from the National Weather Service (https://www.weather.gov) and NOAA (https://www.noaa.gov).
+> come from the National Weather Service (https://www.weather.gov) and NOAA (https://www.noaa.gov), earthquakes from
+> the U.S. Geological Survey (https://earthquake.usgs.gov) and wildfires from the National Interagency Fire Center
+> (https://www.nifc.gov).
 
 **Government apps declaration:** RAIny is not made by or for a government.
 
