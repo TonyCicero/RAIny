@@ -12,6 +12,7 @@ on:
     paths:
       - ".github/workflows/android.yml"
       - "mobile/**"
+      - "!mobile/ios/**"
       - "site/*.html"
       - "site/shared.*"
       - "site/states.json"

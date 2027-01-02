@@ -2,14 +2,16 @@
   "name": "rainy-mobile",
   "private": true,
   "type": "module",
-  "description": "Android wrapper around the web app in ../site",
+  "description": "Android and iPhone wrapper around the web app in ../site",
   "scripts": {
-    "sync": "node copy-web.mjs && cap sync android"
+    "sync": "node copy-web.mjs && cap sync android",
+    "sync:ios": "node copy-web.mjs && cap sync ios"
   },
   "dependencies": {
     "@capacitor/android": "8.7.2",
     "@capacitor/app": "8.1.3",
-    "@capacitor/core": "8.7.2"
+    "@capacitor/core": "8.7.2",
+    "@capacitor/ios": "8.7.2"
   },
   "devDependencies": {
     "@capacitor/cli": "8.7.2"

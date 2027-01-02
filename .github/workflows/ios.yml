@@ -1,0 +1,115 @@
+# Builds the iPhone app from mobile/ and site/ on a Mac, runs it in a simulator and saves screenshots.
+#
+# To send a build to TestFlight, add these repository secrets (see mobile/README.md), then run this workflow by hand:
+# APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_BASE64
+name: ios
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/ios.yml"
+      - "mobile/**"
+      - "!mobile/android/**"
+      - "!mobile/README.md"
+      - "site/*.html"
+      - "site/shared.*"
+      - "site/states.json"
+permissions:
+  contents: read
+concurrency:
+  group: ios
+  cancel-in-progress: true
+jobs:
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      BUILD: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run sync:ios
+      - name: Build for the simulator
+        run: |
+          xcodebuild -version
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/build" \
+            CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION="1.0.$BUILD" CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Run it and take screenshots
+        run: |
+          app="$RUNNER_TEMP/build/Build/Products/Debug-iphonesimulator/App.app"
+          shots="$RUNNER_TEMP/screenshots"
+          id=com.tcicerodev.rainy
+          mkdir -p "$shots"
+          phone=$(xcrun simctl list devices available --json | python3 -c "
+          import json, sys
+          runtimes = json.load(sys.stdin)['devices']
+          print([d['udid'] for name, ds in sorted(runtimes.items()) if 'iOS' in name for d in ds if 'iPhone' in d['name']][-1])")
+          xcrun simctl boot "$phone"
+          xcrun simctl bootstatus "$phone" -b
+          for page in index radar accuracy privacy; do
+            # open each page directly, since nobody is here to tap
+            python3 - "$app/capacitor.config.json" "$page.html" <<'PY'
+          import json, sys
+          path, page = sys.argv[1:]
+          config = json.load(open(path))
+          config.setdefault("server", {})["appStartPath"] = page
+          json.dump(config, open(path, "w"))
+          PY
+            xcrun simctl install "$phone" "$app"
+            xcrun simctl launch "$phone" "$id"
+            sleep 20
+            xcrun simctl io "$phone" screenshot "$shots/$page.png"
+            # fails if the app is no longer running
+            xcrun simctl terminate "$phone" "$id"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rainy-ios-screenshots
+          path: ${{ runner.temp }}/screenshots/*.png
+          if-no-files-found: warn
+      - name: Send to TestFlight
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TEAM: ${{ secrets.APPLE_TEAM_ID }}
+          KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ISSUER: ${{ secrets.ASC_ISSUER_ID }}
+          KEY: ${{ secrets.ASC_KEY_BASE64 }}
+        run: |
+          if [ -z "$TEAM" ] || [ -z "$KEY_ID" ] || [ -z "$ISSUER" ] || [ -z "$KEY" ]; then
+            echo "::notice::No Apple secrets, so nothing was sent to TestFlight."
+            exit 0
+          fi
+          key="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          echo "$KEY" | base64 -d > "$key"
+          # signed while exporting, so runs do not pile up development certificates
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/RAIny.xcarchive" \
+            DEVELOPMENT_TEAM="$TEAM" CURRENT_PROJECT_VERSION="$BUILD" MARKETING_VERSION="1.0.$BUILD" \
+            CODE_SIGNING_ALLOWED=NO -quiet archive
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>$TEAM</string>
+          </dict>
+          </plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/RAIny.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" \
+            -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" \
+            -authenticationKeyIssuerID "$ISSUER"

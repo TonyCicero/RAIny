@@ -1,9 +1,9 @@
-# RAIny for Android
+# RAIny for Android and iPhone
 
 A [Capacitor](https://capacitorjs.com) wrapper around the pages in `../site`. The app carries its own copy of the
 pages and reads forecast data from the live site. Changes to the pages reach users only in a new build.
 
-## Widgets
+## Android widgets
 
 Three native home screen widgets, in `android/app/src/main/java/com/tcicerodev/rainy`: current weather, 7 days and the
 forecast map. They show the place last chosen in the app, which `site/shared.js` passes on through `WidgetsPlugin`.
@@ -64,3 +64,29 @@ whenever the app starts sending data somewhere new.
 | In-app search history | Collected and shared (place searches go to Photon). Optional. For app functionality |
 | Encrypted in transit | Yes |
 | Everything else | Not collected |
+
+## iPhone
+
+`ios/` is the iPhone app: the same pages, without widgets for now. It needs iOS 15.4 or later. Apps can only be built on
+a Mac, so the **ios** workflow does it. Every run opens each page in an iPhone simulator and saves pictures as
+**rainy-ios-screenshots**. There is no download to install on a phone: Apple requires a developer account for that.
+
+### Send a build to TestFlight
+
+1. Join the [Apple Developer Program](https://developer.apple.com/programs/).
+2. In [App Store Connect](https://appstoreconnect.apple.com), create an app with the bundle ID `com.tcicerodev.rainy`.
+   Register the ID first at developer.apple.com under Identifiers.
+3. Under Users and Access > Integrations, create a team API key with the Admin role. You can download it only once.
+   **Keep it private and never commit it.**
+4. Add these repository secrets:
+
+| Secret | Value |
+|---|---|
+| `APPLE_TEAM_ID` | the team ID from your membership details |
+| `ASC_KEY_ID` | the key ID |
+| `ASC_ISSUER_ID` | the issuer ID shown above the keys |
+| `ASC_KEY_BASE64` | the `.p8` file as base64, made the same way as the Android key |
+
+5. Run the **ios** workflow from the Actions tab. Pushes only test the app; runs started by hand also upload it.
+
+App Store Connect asks for the same privacy answers as the Data safety form above, and the privacy policy address.
