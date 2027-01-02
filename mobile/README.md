@@ -29,7 +29,7 @@ Signed builds install over each other and are needed for the Play Store. Make a 
     keytool -genkeypair -v -keystore rainy.jks -alias rainy -keyalg RSA -keysize 4096 -validity 10000
 
 **Back up `rainy.jks` and its password somewhere safe, and never commit them.** If you lose the key, you cannot
-update apps signed with it.
+update apps installed from these APKs. On Google Play this is only the upload key, which Google can reset.
 
 Add these under Settings > Secrets and variables > Actions:
 
@@ -39,3 +39,28 @@ Add these under Settings > Secrets and variables > Actions:
 | `ANDROID_KEYSTORE_PASSWORD` | the keystore password |
 | `ANDROID_KEY_ALIAS` | `rainy` |
 | `ANDROID_KEY_PASSWORD` | the key password (the same as the keystore password unless you chose otherwise) |
+
+## Publish to Google Play
+
+With the signing secrets in place, each run also makes **rainy-play-store**: a zip with the `.aab` bundle to upload in
+Play Console. Let Google manage the app signing key when asked. Google signs the store version with its own key, so
+uninstall an APK from Artifacts before installing RAIny from the store.
+
+**Privacy policy:** `https://rainy.tcicerodev.com/privacy.html`. Update `site/privacy.html` and the Data safety form
+whenever the app starts sending data somewhere new.
+
+**Store description:** Google requires the sources and this statement in the description:
+
+> RAIny is not a government app and does not represent any government agency. Current conditions, alerts and radar
+> come from the National Weather Service (https://www.weather.gov) and NOAA (https://www.noaa.gov).
+
+**Government apps declaration:** RAIny is not made by or for a government.
+
+**Data safety form:** suggested answers, to check against Google's wording:
+
+| Data | Answer |
+|---|---|
+| Approximate and precise location | Collected and shared (sent to the National Weather Service). Optional. For app functionality |
+| In-app search history | Collected and shared (place searches go to Photon). Optional. For app functionality |
+| Encrypted in transit | Yes |
+| Everything else | Not collected |

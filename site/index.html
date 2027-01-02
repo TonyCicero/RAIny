@@ -331,11 +331,13 @@
     </section>
 
     <p class="m">
-      RAIny is an experimental forecast tool using data from the
-      <a href="https://www.weather.gov">National Weather Service</a> and public weather models from
-      <a href="https://open-meteo.com">Open-Meteo.com</a>.
-      <a href="accuracy.html">See how accurate RAIny has been</a>.
-      It is not an official forecast. For warnings and safety decisions, rely on the National Weather Service.
+      RAIny makes its own forecasts from National Weather Service data and weather models from
+      <a href="https://open-meteo.com">Open-Meteo.com</a>
+      (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
+      Current conditions, alerts and radar come from <a href="https://www.weather.gov">weather.gov</a> and
+      <a href="https://www.noaa.gov">noaa.gov</a>. RAIny does not represent, and is not affiliated with or endorsed by,
+      any government agency. For warnings and safety decisions, rely on the National Weather Service.
+      <a href="privacy.html">Privacy policy</a>
     </p>
   </main>
 
@@ -911,6 +913,7 @@
                     <summary><b>${esc(f.properties.event)}</b> · National Weather Service</summary>
                     <p>${esc(f.properties.headline)}</p>
                     <p style="white-space: pre-line">${esc(f.properties.description)}</p>
+                    <p><a href="https://www.weather.gov">Official source: weather.gov</a></p>
                   </details>
                 `
               )

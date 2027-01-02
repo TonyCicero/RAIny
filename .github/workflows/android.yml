@@ -1,6 +1,7 @@
-# Builds the Android app from mobile/ and site/. Download the APK from the run's Artifacts section.
+# Builds the Android app from mobile/ and site/. Download it from the run's Artifacts section.
 #
-# Without signing secrets this makes a debug APK for testing. To make a signed release APK, add these
+# Without signing secrets this makes a debug APK for testing. To make a signed release APK and the app bundle
+# (.aab) that Google Play needs, add these
 # repository secrets (see mobile/README.md): ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD,
 # ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
 name: android
@@ -47,26 +48,46 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew --no-daemon :app:testDebugUnitTest
+      - name: Unpack the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/rainy.jks"
+            echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/rainy.jks" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No signing secrets, so this is a debug APK. Uninstall the previous one before installing it."
+          fi
       - name: Build APK
         working-directory: mobile/android
         env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            export ANDROID_KEYSTORE_FILE="$RUNNER_TEMP/rainy.jks"
-            echo "$KEYSTORE_BASE64" | base64 -d > "$ANDROID_KEYSTORE_FILE"
-            type=release
-          else
-            echo "::notice::No signing secrets, so this is a debug APK. Uninstall the previous one before installing it."
-            type=debug
-          fi
+          type=${ANDROID_KEYSTORE_FILE:+release}
+          type=${type:-debug}
           ./gradlew --no-daemon "assemble${type^}"
           cp "app/build/outputs/apk/$type/app-$type.apk" "$RUNNER_TEMP/rainy-1.0.$VERSION_CODE-$type.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: rainy-apk
           path: ${{ runner.temp }}/rainy-*.apk
+          if-no-files-found: error
+      # Built without a key too, so problems that only affect release builds show up early
+      - name: Build the Google Play bundle
+        working-directory: mobile/android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          ./gradlew --no-daemon :app:bundleRelease
+          cp app/build/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/rainy-1.0.$VERSION_CODE.aab"
+      - name: Upload the Google Play bundle
+        if: env.ANDROID_KEYSTORE_FILE != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: rainy-play-store
+          path: ${{ runner.temp }}/rainy-*.aab
           if-no-files-found: error
