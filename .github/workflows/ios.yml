@@ -1,20 +1,11 @@
 # Builds the iPhone app from mobile/ and site/ on a Mac, runs it in a simulator and saves screenshots.
+# Runs only when started by hand from the Actions tab, while the app is released on Android only.
 #
-# To send a build to TestFlight, add these repository secrets (see mobile/README.md), then run this workflow by hand:
+# To send a build to TestFlight, add these repository secrets (see mobile/README.md):
 # APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_BASE64
 name: ios
 on:
   workflow_dispatch:
-  push:
-    branches: [master]
-    paths:
-      - ".github/workflows/ios.yml"
-      - "mobile/**"
-      - "!mobile/android/**"
-      - "!mobile/README.md"
-      - "site/*.html"
-      - "site/shared.*"
-      - "site/states.json"
 permissions:
   contents: read
 concurrency:
@@ -79,7 +70,6 @@ jobs:
           path: ${{ runner.temp }}/screenshots/*.png
           if-no-files-found: warn
       - name: Send to TestFlight
-        if: github.event_name == 'workflow_dispatch'
         env:
           TEAM: ${{ secrets.APPLE_TEAM_ID }}
           KEY_ID: ${{ secrets.ASC_KEY_ID }}

@@ -68,7 +68,7 @@ whenever the app starts sending data somewhere new.
 ## iPhone
 
 `ios/` is the iPhone app: the same pages, without widgets for now. It needs iOS 15.4 or later. Apps can only be built on
-a Mac, so the **ios** workflow does it. Every run opens each page in an iPhone simulator and saves pictures as
+a Mac, so the **ios** workflow does it. It runs only when you start it from the Actions tab. Every run opens each page in an iPhone simulator and saves pictures as
 **rainy-ios-screenshots**. There is no download to install on a phone: Apple requires a developer account for that.
 
 ### Send a build to TestFlight
@@ -87,6 +87,6 @@ a Mac, so the **ios** workflow does it. Every run opens each page in an iPhone s
 | `ASC_ISSUER_ID` | the issuer ID shown above the keys |
 | `ASC_KEY_BASE64` | the `.p8` file as base64, made the same way as the Android key |
 
-5. Run the **ios** workflow from the Actions tab. Pushes only test the app; runs started by hand also upload it.
+5. Run the **ios** workflow. With these secrets in place, every run also uploads the app.
 
 App Store Connect asks for the same privacy answers as the Data safety form above, and the privacy policy address.
