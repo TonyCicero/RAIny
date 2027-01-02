@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_now">Current weather</string>
+    <string name="widget_now_about">The latest report near your chosen place</string>
+    <string name="widget_week">7 days</string>
+    <string name="widget_week_about">RAIny\'s 7-day forecast for your chosen place</string>
+    <string name="widget_map">Forecast map</string>
+    <string name="widget_map_about">Precipitation, wind and temperature over the next 24 hours</string>
+
+    <string name="waiting">Waiting for a connection…</string>
+    <string name="expired">The saved forecast is over</string>
+    <string name="observed">Observed %1$s</string>
+    <string name="forecast_hour">Forecast for %1$s</string>
+    <string name="issued">Issued %1$s</string>
+    <string name="range">High %1$d° · Low %2$d°</string>
+
+    <string name="map_precip">Precipitation, next 24 hours</string>
+    <string name="map_gust">Peak gusts, next 24 hours</string>
+    <string name="map_temp">Highs, next 24 hours</string>
+    <string name="next_map">Next map</string>
+    <string name="next_map_long">Show the next map type</string>
+
+    <string name="snow">Snow</string>
+    <string name="ice">Ice</string>
+    <string name="rain">Rain</string>
+    <string name="cloudy">Cloudy</string>
+    <string name="clear">Clear</string>
+</resources>

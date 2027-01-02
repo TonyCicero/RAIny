@@ -3,6 +3,17 @@
 A [Capacitor](https://capacitorjs.com) wrapper around the pages in `../site`. The app carries its own copy of the
 pages and reads forecast data from the live site. Changes to the pages reach users only in a new build.
 
+## Widgets
+
+Three native home screen widgets, in `android/app/src/main/java/com/tcicerodev/rainy`: current weather, 7 days and the
+forecast map. They show the place last chosen in the app, which `site/shared.js` passes on through `WidgetsPlugin`.
+
+- Android asks for an update every 30 minutes. The forecast is downloaded again only if it changed.
+- Current weather comes from the nearest NWS station. Without a report from the last 2 hours, the widget shows the
+  forecast for this hour and says so.
+- `Forecast.java` repeats the home page's calculations. **Change both when the page's rules, colours or the format of
+  `data.json` change.**
+
 ## Get an APK
 
 Run the **android** workflow from the repository's Actions tab, or push a change to the pages or this folder. Then

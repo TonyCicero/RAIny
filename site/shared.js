@@ -39,6 +39,14 @@ const App = (() => {
 
   // ---- Places ----
 
+  // The Android app's home screen widgets show the same place (mobile/android/.../WidgetsPlugin.java)
+  function tellWidgets() {
+    const cap = window.Capacitor;
+    if (!cap?.isNativePlatform?.() || !cap.nativePromise) return;
+    const { name, lat, lon } = current;
+    cap.nativePromise('Widgets', 'setPlace', { name, lat, lon }).catch(() => {}); // an app version without widgets
+  }
+
   const key = p => `${(+p.lat).toFixed(4)},${(+p.lon).toFixed(4)}`;
   const tidy = p => ({ name: String(p.name), detail: String(p.detail || ''), lat: +p.lat, lon: +p.lon });
   const valid = p => p && p.name && inArea(+p.lat, +p.lon);
@@ -69,6 +77,7 @@ const App = (() => {
     current = valid(last) ? tidy(last) : saved[0] || CITIES[0];
   }
   load();
+  tellWidgets();
 
   const savedAs = p => saved.find(s => key(s) == key(p));
 
@@ -80,6 +89,7 @@ const App = (() => {
   function setPlace(p) {
     current = tidy(savedAs(p) || p);
     write('rainy.place', current);
+    tellWidgets();
     refresh();
     listeners.forEach(f => f(current));
   }
@@ -96,6 +106,7 @@ const App = (() => {
     if (key(current) == key(p)) {
       current = tidy(entry);
       write('rainy.place', current);
+      tellWidgets();
     }
     store();
   }
