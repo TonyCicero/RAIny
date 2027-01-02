@@ -1,0 +1,34 @@
+# Publishes site/ to rainy.tcicerodev.com. Runs when the pages change, when started by hand, and at the end of the
+# forecast and verify workflows. It takes a minute or so and does not make a forecast.
+name: pages
+on:
+  workflow_dispatch:
+  workflow_call:
+  push:
+    branches: [master]
+    paths:
+      - ".github/workflows/pages.yml"
+      - "site/**"
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # One at a time, each with the newest files, so an older copy never replaces a newer one
+    concurrency:
+      group: pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: master # the newest commit, not the one that started this run
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+      - id: deploy
+        uses: actions/deploy-pages@v4
