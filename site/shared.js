@@ -21,7 +21,7 @@ const App = (() => {
   const OUTSIDE = 'That is outside the area RAIny covers (the Mid-Atlantic).';
 
   // The mobile app carries its own copy of the pages but reads forecasts from the live site, so they are never stale
-  const LIVE = 'https://tonycicero.github.io/RAIny/';
+  const LIVE = 'https://rainy.tcicerodev.com/';
   const data = file => (window.Capacitor?.isNativePlatform?.() ? LIVE : '') + file;
 
   const esc = s => String(s ?? '').replace(/[&<>"']/g, m => `&#${m.charCodeAt(0)};`);

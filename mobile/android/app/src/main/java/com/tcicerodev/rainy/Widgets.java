@@ -30,7 +30,7 @@ import org.json.JSONObject;
 final class Widgets {
 
     private static final String TAG = "RAInyWidgets";
-    private static final String FORECAST = "https://tonycicero.github.io/RAIny/data.json";
+    private static final String FORECAST = "https://rainy.tcicerodev.com/data.json";
     private static final String NWS = "https://api.weather.gov/";
     private static final int JOB = 1;
     private static final long OLD = 2 * 3600000L; // stations report about once an hour
